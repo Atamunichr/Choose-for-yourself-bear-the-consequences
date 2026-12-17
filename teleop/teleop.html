@@ -72,8 +72,8 @@
   .stickhint { margin: 12px 0 0; text-align: center; color: #8fa7bd; font-size: 12px; line-height: 1.55; }
   .side { display: flex; flex-direction: column; gap: 14px; }
   .readout .label { font-size: 11px; letter-spacing: .14em; color: #7b96ae; }
-  .action { font-size: 30px; font-weight: 650; margin: 3px 0 2px; line-height: 1.25; }
-  .speed { font-size: 15px; color: #70dfc4; font-family: Consolas, "Courier New", monospace; }
+  .action { font-size: 25px; font-weight: 650; margin: 3px 0 2px; line-height: 1.25; }
+  .speed { font-size: 12.5px; color: #70dfc4; font-family: Consolas, "Courier New", monospace; white-space: nowrap; }
   .hint { font-size: 12px; color: #96aec4; min-height: 34px; line-height: 1.5; margin-top: 6px; }
   .limits { font-size: 12px; color: #7e96ad; border-top: 1px solid #263d53; margin-top: 12px; padding-top: 10px;
             line-height: 1.6; }
@@ -138,6 +138,14 @@
   .simstats { text-align: center; font-family: Consolas, "Courier New", monospace; font-size: 14px; color: #8ee7d2; margin-top: 10px; }
   .simnote { text-align: center; font-size: 11px; color: #6f879e; margin: 8px auto 0; line-height: 1.55; max-width: 720px; }
 
+  .settings h3 { margin: 0 0 10px; font-size: 14px; color: #c5d9ec; }
+  .settings-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 11px;
+                  font-size: 12px; color: #b7cce0; }
+  .settings-row output { color: #8ee7d2; font-family: Consolas, monospace; font-size: 12px; }
+  .settings input[type="range"] { width: 100%; accent-color: var(--teal); margin: 5px 0 3px; cursor: pointer; }
+  .setting-help { font-size: 11px; color: #6f879e; line-height: 1.45; margin: 0 0 4px; }
+  .togglerow { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: #c5d9ec; cursor: pointer; }
+  .togglerow input { width: 16px; height: 16px; accent-color: var(--teal); }
 </style>
 </head>
 <body>
@@ -178,7 +186,7 @@
       <article class="card">
         <div class="cardhead">
           <h2>左摇杆</h2>
-          <p>上下 前进 / 后退 · 左右 原地转向</p>
+          <p>上下 前进 / 后退 · 左右 原地转向 · 斜推混合</p>
         </div>
         <div id="pad-left" class="pad" aria-label="左摇杆：上下前进后退，左右原地转向">
           <div class="axis v"></div>
@@ -196,16 +204,19 @@
       <article class="card">
         <div class="cardhead">
           <h2>右摇杆</h2>
-          <p>左右 平移（麦轮）</p>
+          <p>8 方向平移（麦轮）</p>
         </div>
-        <div id="pad-right" class="pad" aria-label="右摇杆：左右平移">
+        <div id="pad-right" class="pad" aria-label="右摇杆：8 方向平移，前后左右及斜向">
+          <div class="axis v"></div>
           <div class="axis h"></div>
           <div class="ring"></div>
+          <span class="dir up">前进</span>
+          <span class="dir down">后退</span>
           <span class="dir left">左移</span>
           <span class="dir right">右移</span>
           <div id="knob-right" class="knob"></div>
         </div>
-        <p class="stickhint">只看左右方向 · 上下无效</p>
+        <p class="stickhint">前后左右 + 4 个斜向</p>
       </article>
     </section>
 
@@ -216,7 +227,7 @@
         <div id="speed" class="speed">0.000 m/s</div>
         <div id="hint" class="hint">松开即停 · 摇杆回中</div>
         <div class="limits">
-          线速度上限 <b>0.10</b> m/s<br>
+          当前最大线速度 <b id="max-linear-shown">0.10</b> m/s<br>
           转向上限 <b>0.50</b> rad/s<br>
           看门狗 <b>0.5</b> s 无指令自动停
         </div>
@@ -236,7 +247,21 @@
           <div><kbd>→</kbd>右移</div>
           <div><kbd>Space</kbd>急停</div>
         </div>
-        <p>按住才动，松开即停。同时按多个方向会停；摇杆和键盘同一时间只认一个输入。</p>
+        <p>按住才动，松开即停。同时按多个方向键会停；不同输入源可叠加（可在下方设置关闭）。</p>
+      </section>
+
+      <section class="card settings">
+        <h3>设置</h3>
+        <div class="settings-row"><label for="max-linear">最大线速度</label><output id="max-linear-val">0.10 m/s</output></div>
+        <input id="max-linear" type="range" min="0.01" max="0.50" step="0.01" value="0.10">
+        <p class="setting-help">范围 0.01–0.50 m/s，默认 0.10；斜向/叠加时按线速度向量的总长度限幅。注意任务书正式运行限速 0.2 m/s。</p>
+
+        <div class="settings-row"><label for="left-mix">左摇杆混合强度</label><output id="left-mix-val">100%</output></div>
+        <input id="left-mix" type="range" min="0" max="100" step="5" value="100">
+        <p class="setting-help">0 = 原来的“只取主方向”硬切换；100 = 斜推时平滑地边走边转。</p>
+
+        <label class="togglerow"><input id="allow-both" type="checkbox" checked> 允许同时操作多个输入（叠加）</label>
+        <p class="setting-help">关掉后：同时推两个摇杆（或键盘+摇杆）会停车。</p>
       </section>
     </aside>
   </main>
@@ -251,25 +276,24 @@
 (function () {
   'use strict';
 
-  var MAX_LINEAR = 0.10;
+  var MAX_LINEAR = 0.10;        // 当前最大线速度（滑块可调）
+  var MAX_LINEAR_LIMIT = 0.50;  // 滑块上限（任务书正式运行限速 0.2 m/s）
   var MAX_ANGULAR = 0.50;
   var DEADZONE = 0.10;
+  var GAMEPAD_DEADZONE = 0.18;
   var TICK_MS = 50;
   var SIM = location.pathname.replace(/\/+$/, '') === '/sim' || new URLSearchParams(location.search).get('sim') === '1';
-  var GAMEPAD_DEADZONE = 0.18;
   var inputMode = 'sticks';
+  var leftMix = 1.0;    // 左摇杆混合强度 0~1
+  var allowBoth = true; // 是否允许左右摇杆/多输入叠加
 
-  var LABELS = {
-    forward: '前进', backward: '后退',
-    turn_left: '原地左转', turn_right: '原地右转',
-    strafe_left: '左移', strafe_right: '右移',
-    stop: '停止'
-  };
-
-  var KEY_TO_DIR = {
-    KeyW: 'forward', KeyS: 'backward',
-    KeyA: 'turn_left', KeyD: 'turn_right',
-    ArrowLeft: 'strafe_left', ArrowRight: 'strafe_right'
+  var KEY_VECTOR = {
+    KeyW: [1, 0, 0],       // vx 前进
+    KeyS: [-1, 0, 0],      // vx 后退
+    KeyA: [0, 0, 1],       // wz 左转
+    KeyD: [0, 0, -1],      // wz 右转
+    ArrowLeft: [0, 1, 0],  // vy 左移
+    ArrowRight: [0, -1, 0] // vy 右移
   };
 
   var keysDown = new Set();
@@ -298,7 +322,6 @@
       var r = travel();
       var nx = (e.clientX - cx) / r;
       var ny = (cy - e.clientY) / r;
-      if (kind === 'right') ny = 0;  // 右摇杆只用左右
       var len = Math.hypot(nx, ny);
       if (len > 1) { nx /= len; ny /= len; }
       s.x = nx;
@@ -345,23 +368,45 @@
   var leftStick = createStick('pad-left', 'knob-left', 'left');
   var rightStick = createStick('pad-right', 'knob-right', 'right');
 
-  function axesCommand(x, y, kind, deadzone) {
-    if (kind === 'left') {
-      var ax = Math.abs(x);
-      var ay = Math.abs(y);
-      if (Math.max(ax, ay) < deadzone) return null;
-      if (ay >= ax) {
-        return { direction: y > 0 ? 'forward' : 'backward', magnitude: Math.min(1, ay) };
-      }
-      return { direction: x < 0 ? 'turn_left' : 'turn_right', magnitude: Math.min(1, ax) };
-    }
-    var axr = Math.abs(x);
-    if (axr < deadzone) return null;
-    return { direction: x < 0 ? 'strafe_left' : 'strafe_right', magnitude: Math.min(1, axr) };
+  function smoothstep(edge0, edge1, x) {
+    if (edge1 <= edge0) return x < edge0 ? 0 : 1;
+    var t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
   }
 
-  function stickCommand(stick) {
-    return axesCommand(stick.x, stick.y, stick.kind, DEADZONE);
+  function applyRadialDeadzone(x, y, deadzone) {
+    var len = Math.hypot(x, y);
+    if (len <= deadzone) return null;
+    var scaled = Math.min(1, (len - deadzone) / (1 - deadzone));
+    var k = scaled / len;
+    return { x: x * k, y: y * k, len: scaled };
+  }
+
+  function leftVectorFromAxes(x, y, deadzone) {
+    // 左摇杆：y=上下（前进为正），x=左右（右为正）。返回归一化 vx/vy/wz。
+    var d = applyRadialDeadzone(x, y, deadzone);
+    if (!d) return null;
+
+    // 用角度比例判断“现在更偏向前还是转”；中间过渡带宽度由 leftMix 控制。
+    var angleFraction = Math.atan2(Math.abs(d.x), Math.abs(d.y)) / (Math.PI / 2);
+    var turnWeight;
+    if (leftMix <= 0) {
+      turnWeight = angleFraction > 0.5 ? 1 : 0;   // 原来的主方向硬切换
+    } else {
+      turnWeight = smoothstep(0.5 - 0.5 * leftMix, 0.5 + 0.5 * leftMix, angleFraction);
+    }
+    return {
+      vx: (d.y >= 0 ? 1 : -1) * d.len * (1 - turnWeight),
+      vy: 0,
+      wz: (d.x < 0 ? 1 : -1) * d.len * turnWeight
+    };
+  }
+
+  function rightVectorFromAxes(x, y, deadzone) {
+    // 右摇杆：完整 2D 平移。上=前进(+x)，左=左移(+y)；x 右为正，所以要取负号给 vy。
+    var d = applyRadialDeadzone(x, y, deadzone);
+    if (!d) return null;
+    return { vx: d.y, vy: -d.x, wz: 0 };
   }
 
   function getGamepad() {
@@ -374,53 +419,79 @@
     return null;
   }
 
-  function gamepadStickCommand(gp) {
-    var ax = gp.axes || [];
-    var l = axesCommand(ax[0] || 0, -(ax[1] || 0), 'left', GAMEPAD_DEADZONE);
-    var r = axesCommand(ax[2] || 0, 0, 'right', GAMEPAD_DEADZONE);
-    if (l && r) return 'conflict';
-    return l || r || null;
-  }
   function keyboardCommand() {
     var codes = [];
     keysDown.forEach(function (code) {
-      if (KEY_TO_DIR[code]) codes.push(code);
+      if (KEY_VECTOR[code]) codes.push(code);
     });
     if (codes.length === 0) return null;
     if (codes.length > 1) return 'conflict';
-    var dir = KEY_TO_DIR[codes[0]];
-    return { direction: dir, magnitude: 1 };
+    var v = KEY_VECTOR[codes[0]];
+    return { vx: v[0], vy: v[1], wz: v[2] };
   }
 
   function stopCommand(note) {
-    return { direction: 'stop', magnitude: 0, note: note || '' };
+    return { vx: 0, vy: 0, wz: 0, note: note || '' };
   }
 
   function resolveCommand() {
     if (estopLatched) return stopCommand('急停已锁定：点“解除急停”后才能恢复。');
 
+    var sources = [];
+
     if (inputMode === 'gamepad') {
       var gp = getGamepad();
       if (!gp) return stopCommand('未检测到手柄：按一下手柄任意键，等浏览器识别。');
-      var g = gamepadStickCommand(gp);
-      if (g === 'conflict') return stopCommand('左右摇杆同时推 → 已停。');
-      if (g) return { direction: g.direction, magnitude: g.magnitude, note: '' };
-      return stopCommand('');
+      var ax = gp.axes || [];
+      var gl = leftVectorFromAxes(ax[0] || 0, -(ax[1] || 0), GAMEPAD_DEADZONE);
+      var gr = rightVectorFromAxes(ax[2] || 0, -(ax[3] || 0), GAMEPAD_DEADZONE);
+      if (gl) sources.push(gl);
+      if (gr) sources.push(gr);
+    } else {
+      var k = keyboardCommand();
+      if (k === 'conflict') return stopCommand('同时按了多个方向键 → 已停。');
+      var l = leftVectorFromAxes(leftStick.x, leftStick.y, DEADZONE);
+      var r = rightVectorFromAxes(rightStick.x, rightStick.y, DEADZONE);
+      if (k) sources.push(k);
+      if (l) sources.push(l);
+      if (r) sources.push(r);
     }
 
-    var k = keyboardCommand();
-    if (k === 'conflict') return stopCommand('同时按了多个方向键 → 已停。');
+    if (sources.length === 0) return stopCommand('');
+    if (sources.length > 1 && !allowBoth) {
+      return stopCommand('同时使用多个输入（叠加已关闭）→ 已停。');
+    }
 
-    var l = stickCommand(leftStick);
-    var r = stickCommand(rightStick);
-    var count = (k ? 1 : 0) + (l ? 1 : 0) + (r ? 1 : 0);
-    if (count > 1) return stopCommand('同时操作了多个输入 → 已停。');
-    if (l) return { direction: l.direction, magnitude: l.magnitude, note: '' };
-    if (r) return { direction: r.direction, magnitude: r.magnitude, note: '' };
-    if (k) return { direction: k.direction, magnitude: k.magnitude, note: '' };
-    return stopCommand('');
+    var vx = 0, vy = 0, wz = 0;
+    for (var i = 0; i < sources.length; i++) {
+      vx += sources[i].vx;
+      vy += sources[i].vy;
+      wz += sources[i].wz;
+    }
+    var norm = Math.hypot(vx, vy);
+    if (norm > 1) { vx /= norm; vy /= norm; }
+    wz = Math.max(-1, Math.min(1, wz));
+    return { vx: vx, vy: vy, wz: wz, note: '' };
   }
 
+  function describeCommand(cmd) {
+    var hasV = Math.hypot(cmd.vx, cmd.vy) > 1e-4;
+    var hasW = Math.abs(cmd.wz) > 1e-4;
+    if (!hasV && !hasW) return '停止';
+    var parts = [];
+    if (hasV) {
+      var ax = Math.abs(cmd.vx), ay = Math.abs(cmd.vy);
+      if (ax > 0.05 && ay > 0.05) {
+        parts.push((cmd.vy > 0 ? '左' : '右') + (cmd.vx > 0 ? '前' : '后') + '斜移');
+      } else if (ax >= ay) {
+        parts.push(cmd.vx > 0 ? '前进' : '后退');
+      } else {
+        parts.push(cmd.vy > 0 ? '左移' : '右移');
+      }
+    }
+    if (hasW) parts.push((parts.length === 0 ? '原地' : '') + (cmd.wz > 0 ? '左转' : '右转'));
+    return parts.join(' + ');
+  }
 
   var actionEl = document.getElementById('action');
   var speedEl = document.getElementById('speed');
@@ -438,19 +509,20 @@
   var simLinkEl = document.getElementById('simlink');
   var lastPadInfo = '';
   var prevGamepadButtons = {};
+  var maxLinearEl = document.getElementById('max-linear');
+  var maxLinearValEl = document.getElementById('max-linear-val');
+  var maxLinearShownEl = document.getElementById('max-linear-shown');
+  var leftMixEl = document.getElementById('left-mix');
+  var leftMixValEl = document.getElementById('left-mix-val');
+  var allowBothEl = document.getElementById('allow-both');
 
   function updateReadout(cmd) {
-    var label = estopLatched ? '急停' : (LABELS[cmd.direction] || '停止');
-    var isTurn = cmd.direction === 'turn_left' || cmd.direction === 'turn_right';
-    var speedText;
-    if (cmd.direction === 'stop') {
-      speedText = '0.000 m/s';
-    } else if (isTurn) {
-      speedText = (MAX_ANGULAR * cmd.magnitude).toFixed(3) + ' rad/s';
-    } else {
-      speedText = (MAX_LINEAR * cmd.magnitude).toFixed(3) + ' m/s';
-    }
-    var hint = cmd.note || (cmd.direction === 'stop' ? '松开即停 · 摇杆回中' : '按住才动 · 松开即停');
+    var label = estopLatched ? '急停' : describeCommand(cmd);
+    var lin = Math.hypot(cmd.vx, cmd.vy) * MAX_LINEAR;
+    var ang = Math.abs(cmd.wz) * MAX_ANGULAR;
+    var speedText = 'v ' + lin.toFixed(3) + ' m/s · ω ' + ang.toFixed(3) + ' rad/s';
+    var moving = lin > 1e-4 || ang > 1e-4;
+    var hint = cmd.note || (moving ? '按住才动 · 松开即停' : '松开即停 · 摇杆回中');
 
     var sig = label + '|' + speedText + '|' + hint;
     if (sig === lastRendered) return;
@@ -458,7 +530,21 @@
     actionEl.textContent = label;
     speedEl.textContent = speedText;
     hintEl.textContent = hint;
-    document.body.classList.toggle('moving', cmd.direction !== 'stop');
+    document.body.classList.toggle('moving', moving);
+  }
+
+  function applySettings() {
+    var ml = Number(maxLinearEl.value);
+    if (isFinite(ml)) MAX_LINEAR = Math.max(0.01, Math.min(MAX_LINEAR_LIMIT, ml));
+    maxLinearValEl.textContent = MAX_LINEAR.toFixed(2) + ' m/s';
+    maxLinearShownEl.textContent = MAX_LINEAR.toFixed(2);
+
+    var mv = Number(leftMixEl.value);
+    leftMix = Math.max(0, Math.min(100, isFinite(mv) ? mv : 100)) / 100;
+    leftMixValEl.textContent = Math.round(leftMix * 100) + '%';
+
+    allowBoth = !!allowBothEl.checked;
+    lastRendered = '';
   }
 
   function refreshGamepadUi() {
@@ -549,19 +635,25 @@
 
 
   window.addEventListener('keydown', function (e) {
-    if (e.code === 'Space') {
+    var code = e.code || '';
+    var tag = e.target && e.target.tagName;
+    var editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    // 滑块的左右键、复选框的空格留给控件自己。
+    if (editing && (code === 'Space' || code.indexOf('Arrow') === 0)) return;
+
+    if (code === 'Space') {
       e.preventDefault();
       if (!e.repeat) latchEstop();
       return;
     }
-    if (KEY_TO_DIR[e.code]) {
+    if (KEY_VECTOR[code]) {
       e.preventDefault();
-      if (inputMode === 'sticks' && !e.repeat) keysDown.add(e.code);
+      if (inputMode === 'sticks' && !e.repeat) keysDown.add(code);
     }
   });
 
   window.addEventListener('keyup', function (e) {
-    if (e.code === 'Space' || KEY_TO_DIR[e.code]) e.preventDefault();
+    if (e.code === 'Space' || KEY_VECTOR[e.code]) e.preventDefault();
     keysDown.delete(e.code);
   });
 
@@ -581,6 +673,16 @@
     resetInputs();
     sendStopBeacon();
   });
+
+  maxLinearEl.addEventListener('input', applySettings);
+  leftMixEl.addEventListener('input', applySettings);
+  allowBothEl.addEventListener('change', function () { applySettings(); allowBothEl.blur(); });
+  maxLinearEl.addEventListener('change', function () { applySettings(); maxLinearEl.blur(); });
+  leftMixEl.addEventListener('change', function () { applySettings(); leftMixEl.blur(); });
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.tagName === 'BUTTON') e.target.blur();
+  });
+  applySettings();
 
   modeSticksEl.addEventListener('click', function () { setInputMode('sticks'); });
   modeGamepadEl.addEventListener('click', function () { setInputMode('gamepad'); });
@@ -609,14 +711,7 @@
   }
 
   function simTwist(cmd) {
-    var m = cmd.magnitude;
-    if (cmd.direction === 'forward') return { vx: MAX_LINEAR * m, vy: 0, wz: 0 };
-    if (cmd.direction === 'backward') return { vx: -MAX_LINEAR * m, vy: 0, wz: 0 };
-    if (cmd.direction === 'turn_left') return { vx: 0, vy: 0, wz: MAX_ANGULAR * m };
-    if (cmd.direction === 'turn_right') return { vx: 0, vy: 0, wz: -MAX_ANGULAR * m };
-    if (cmd.direction === 'strafe_left') return { vx: 0, vy: MAX_LINEAR * m, wz: 0 };
-    if (cmd.direction === 'strafe_right') return { vx: 0, vy: -MAX_LINEAR * m, wz: 0 };
-    return { vx: 0, vy: 0, wz: 0 };
+    return { vx: MAX_LINEAR * cmd.vx, vy: MAX_LINEAR * cmd.vy, wz: MAX_ANGULAR * cmd.wz };
   }
 
   function simHeadingDeg() {
@@ -761,7 +856,7 @@
     fetch('/api/cmd', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ direction: cmd.direction, magnitude: cmd.magnitude }),
+      body: JSON.stringify({ vx: cmd.vx, vy: cmd.vy, wz: cmd.wz, max_linear: MAX_LINEAR }),
       cache: 'no-store'
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);

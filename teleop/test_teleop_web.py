@@ -14,66 +14,85 @@ import teleop_web
 
 class TwistMappingTests(unittest.TestCase):
     def test_forward_backward(self):
-        lx, ly, az = teleop_web.twist_for("forward", 1.0)
-        self.assertAlmostEqual(lx, teleop_web.MAX_LINEAR)
+        lx, ly, az = teleop_web.twist_for(1.0, 0.0, 0.0)
+        self.assertAlmostEqual(lx, teleop_web.DEFAULT_MAX_LINEAR)
         self.assertEqual((ly, az), (0.0, 0.0))
-        lx, ly, az = teleop_web.twist_for("backward", 0.5)
-        self.assertAlmostEqual(lx, -teleop_web.MAX_LINEAR * 0.5)
+        lx, ly, az = teleop_web.twist_for(-1.0, 0.0, 0.0)
+        self.assertAlmostEqual(lx, -teleop_web.DEFAULT_MAX_LINEAR)
         self.assertEqual((ly, az), (0.0, 0.0))
 
     def test_turn_directions(self):
-        lx, ly, az = teleop_web.twist_for("turn_left", 1.0)
+        lx, ly, az = teleop_web.twist_for(0.0, 0.0, 1.0)
         self.assertEqual((lx, ly), (0.0, 0.0))
         self.assertAlmostEqual(az, teleop_web.MAX_ANGULAR)
-        _, _, az = teleop_web.twist_for("turn_right", 1.0)
+        _, _, az = teleop_web.twist_for(0.0, 0.0, -1.0)
         self.assertAlmostEqual(az, -teleop_web.MAX_ANGULAR)
 
     def test_strafe_directions(self):
         # 厂家方向约定：+y 是机器人左边
-        _, ly, az = teleop_web.twist_for("strafe_left", 1.0)
-        self.assertAlmostEqual(ly, teleop_web.MAX_LINEAR)
+        _, ly, az = teleop_web.twist_for(0.0, 1.0, 0.0)
+        self.assertAlmostEqual(ly, teleop_web.DEFAULT_MAX_LINEAR)
         self.assertEqual(az, 0.0)
-        _, ly, _ = teleop_web.twist_for("strafe_right", 1.0)
-        self.assertAlmostEqual(ly, -teleop_web.MAX_LINEAR)
+        _, ly, _ = teleop_web.twist_for(0.0, -1.0, 0.0)
+        self.assertAlmostEqual(ly, -teleop_web.DEFAULT_MAX_LINEAR)
 
-    def test_only_one_axis_is_nonzero(self):
-        for direction in teleop_web.VALID_DIRECTIONS:
-            lx, ly, az = teleop_web.twist_for(direction, 0.6)
-            nonzero = sum(1 for value in (lx, ly, az) if abs(value) > 1e-12)
-            self.assertLessEqual(nonzero, 1, direction)
+    def test_combined_forward_and_turn_is_allowed(self):
+        # 左摇杆进入中间态后，同时有 vx 和 wz
+        lx, ly, az = teleop_web.twist_for(0.5, 0.0, 0.5)
+        self.assertAlmostEqual(lx, 0.05)
+        self.assertAlmostEqual(az, 0.25)
 
-    def test_magnitude_is_clamped_and_invalid_rejected(self):
-        self.assertAlmostEqual(teleop_web.twist_for("forward", 2.0)[0], teleop_web.MAX_LINEAR)
-        self.assertEqual(teleop_web.twist_for("forward", -3.0)[0], 0.0)
-        self.assertEqual(teleop_web.twist_for("stop", 1.0), (0.0, 0.0, 0.0))
+    def test_translational_vector_is_capped_at_one(self):
+        # 斜向或叠加后，线速度向量的模长不超过 1
+        for vx, vy in [(1.0, 1.0), (2.0, 0.0), (0.8, 0.8), (-2.0, -2.0)]:
+            lx, ly, _ = teleop_web.twist_for(vx, vy, 0.0)
+            self.assertLessEqual((lx * lx + ly * ly) ** 0.5, teleop_web.DEFAULT_MAX_LINEAR + 1e-12)
+
+    def test_diagonal_straight_forward_have_same_speed(self):
+        lx, ly, _ = teleop_web.twist_for(1.0, 1.0, 0.0)
+        self.assertAlmostEqual((lx * lx + ly * ly) ** 0.5, teleop_web.DEFAULT_MAX_LINEAR, places=10)
+        self.assertAlmostEqual(lx, ly)
+
+    def test_max_linear_slider_and_hard_limit(self):
+        self.assertAlmostEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 0.15)[0], 0.15)
+        self.assertAlmostEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 0.20)[0], 0.20)
+        self.assertAlmostEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 5.0)[0], teleop_web.MAX_LINEAR_LIMIT)
+        self.assertEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 0.0)[0], 0.0)
+
+    def test_bad_values_rejected(self):
         with self.assertRaises(ValueError):
-            teleop_web.twist_for("fly", 1.0)
+            teleop_web.twist_for(float("nan"), 0.0, 0.0)
         with self.assertRaises(ValueError):
-            teleop_web.twist_for("forward", float("nan"))
+            teleop_web.twist_for("abc", 0.0, 0.0)
+        with self.assertRaises(ValueError):
+            teleop_web.twist_for(1.0, 0.0, 0.0, "abc")
 
 
 class TeleopStateTests(unittest.TestCase):
     def test_starts_stopped(self):
         state = teleop_web.TeleopState(timeout=0.5)
-        self.assertEqual(state.snapshot(now=100.0), ("stop", 0.0))
+        self.assertEqual(state.snapshot(now=100.0), (0.0, 0.0, 0.0, teleop_web.DEFAULT_MAX_LINEAR))
 
     def test_command_and_timeout(self):
         state = teleop_web.TeleopState(timeout=0.5)
-        state.set_command("forward", 0.5, now=100.0)
-        self.assertEqual(state.snapshot(now=100.2), ("forward", 0.5))
-        self.assertEqual(state.snapshot(now=100.5), ("forward", 0.5))
-        self.assertEqual(state.snapshot(now=100.51), ("stop", 0.0))
+        state.set_command(0.5, -0.25, 0.75, 0.15, now=100.0)
+        self.assertEqual(state.snapshot(now=100.2), (0.5, -0.25, 0.75, 0.15))
+        self.assertEqual(state.snapshot(now=100.5), (0.5, -0.25, 0.75, 0.15))
+        self.assertEqual(state.snapshot(now=100.51), (0.0, 0.0, 0.0, 0.15))
 
-    def test_stop_clears_magnitude(self):
+    def test_max_linear_persists_after_stop(self):
         state = teleop_web.TeleopState()
-        state.set_command("turn_left", 1.0, now=100.0)
-        state.set_command("stop", 1.0, now=100.0)
-        self.assertEqual(state.snapshot(now=100.0), ("stop", 0.0))
+        state.set_command(0.0, 0.0, 0.0, max_linear=0.17, now=100.0)
+        state.set_command(0.0, 0.0, 0.0, now=100.1)
+        self.assertAlmostEqual(state.snapshot(now=100.1)[3], 0.17)
 
-    def test_bad_direction_rejected(self):
+    def test_clamps_axes_and_max_speed(self):
         state = teleop_web.TeleopState()
-        with self.assertRaises(ValueError):
-            state.set_command("sideways", 1.0)
+        state.set_command(9.0, 9.0, -9.0, max_linear=9.0, now=100.0)
+        vx, vy, wz, max_linear = state.snapshot(now=100.0)
+        self.assertAlmostEqual(wz, -1.0)
+        self.assertAlmostEqual(max_linear, teleop_web.MAX_LINEAR_LIMIT)
+        self.assertAlmostEqual((vx * vx + vy * vy) ** 0.5, 1.0)
 
 
 class HttpApiTests(unittest.TestCase):
@@ -103,6 +122,9 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("pad-left", body)
             self.assertIn("pad-right", body)
             self.assertIn("急停 STOP", body)
+            self.assertIn("left-mix", body)
+            self.assertIn("allow-both", body)
+            self.assertIn("max-linear", body)
 
     def test_sim_page(self):
         with urllib.request.urlopen("http://127.0.0.1:%d/sim" % self.port, timeout=3) as res:
@@ -112,25 +134,29 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("simcanvas", body)
 
     def test_cmd_round_trip(self):
-        response = self._post("/api/cmd", {"direction": "strafe_left", "magnitude": 0.5})
+        response = self._post("/api/cmd", {"vx": 0.5, "vy": -0.5, "wz": 0.25, "max_linear": 0.15})
         self.assertEqual(response.status, 200)
-        self.assertEqual(self.state.snapshot()[0], "strafe_left")
-        self.assertAlmostEqual(self.state.snapshot()[1], 0.5)
+        self.assertEqual(self.state.snapshot()[:3], (0.5, -0.5, 0.25))
+        self.assertAlmostEqual(self.state.snapshot()[3], 0.15)
 
         with urllib.request.urlopen("http://127.0.0.1:%d/api/status" % self.port, timeout=3) as res:
             status = json.loads(res.read().decode("utf-8"))
-            self.assertEqual(status["direction"], "strafe_left")
-            self.assertAlmostEqual(status["max_linear"], teleop_web.MAX_LINEAR)
+            self.assertAlmostEqual(status["vx"], 0.5)
+            self.assertAlmostEqual(status["vy"], -0.5)
+            self.assertAlmostEqual(status["wz"], 0.25)
+            self.assertAlmostEqual(status["max_linear"], 0.15)
+            self.assertAlmostEqual(status["max_linear_limit"], teleop_web.MAX_LINEAR_LIMIT)
+            self.assertAlmostEqual(status["max_angular"], teleop_web.MAX_ANGULAR)
 
     def test_stop_endpoint(self):
-        self._post("/api/cmd", {"direction": "forward", "magnitude": 1.0}).read()
-        self.assertEqual(self.state.snapshot()[0], "forward")
+        self._post("/api/cmd", {"vx": 1.0, "vy": 0.0, "wz": 0.0}).read()
+        self.assertEqual(self.state.snapshot()[:3], (1.0, 0.0, 0.0))
         self._post("/api/stop", {}).read()
-        self.assertEqual(self.state.snapshot(), ("stop", 0.0))
+        self.assertEqual(self.state.snapshot()[:3], (0.0, 0.0, 0.0))
 
-    def test_invalid_direction_is_400(self):
+    def test_invalid_axes_is_400(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self._post("/api/cmd", {"direction": "fly", "magnitude": 1.0})
+            self._post("/api/cmd", {"vx": "abc", "vy": 0.0, "wz": 0.0})
         self.assertEqual(ctx.exception.code, 400)
         ctx.exception.close()
 

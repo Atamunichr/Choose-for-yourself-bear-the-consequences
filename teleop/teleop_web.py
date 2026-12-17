@@ -7,13 +7,24 @@
 
 浏览器打开 http://<树莓派地址>:8000/ 即可看到左右两个虚拟摇杆。
 
-后端只做两件事：
-  1. 用标准库 HTTP 服务器提供页面；页面每 50ms POST 一个方向 + 幅度。
-  2. 用一个 rclpy 节点以 20Hz 向 /controller/cmd_vel 发 geometry_msgs/Twist。
+后端做两件事：
+  1. 标准库 HTTP 服务器提供页面；页面每 50ms POST 一组 -1~1 的归一化指令。
+  2. rclpy 节点以 20Hz 向 /controller/cmd_vel 发 geometry_msgs/Twist。
+
+指令约定（页面已经做好方向/混合，服务端只做归一化和限幅）：
+  vx: +1 前进，-1 后退        -> linear.x = vx * max_linear（m/s）
+  vy: +1 向左，-1 向右        -> linear.y = vy * max_linear（m/s）
+  wz: +1 左转，-1 右转        -> angular.z = wz * MAX_ANGULAR（rad/s）
+  线速度向量 (vx, vy) 的模长若大于 1，会被缩放到 1，因此总平移速度 <= max_linear。
+
+页面可以调：
+  * 左摇杆混合强度（0=只取主方向，1=全程平滑过渡）
+  * 右摇杆 8 方向平移（前后左右 + 4 斜向）
+  * 同时推两个摇杆是否叠加
+  * 最大线速度 max_linear（滑块上限 0.50 m/s，默认 0.10；任务书正式运行 ≤0.2 m/s）
 
 安全设计：
-  * 只接受单个方向，不在服务端组合 vx / vy / wz。
-  * 幅度限制在 0~1，线速度/角速度都有上限。
+  * 线速度/角速度上限；滑块最高 0.50 m/s（注意：任务书要求正式运行 <= 0.2 m/s）。
   * 超过 COMMAND_TIMEOUT 秒没有新指令，自动发全 0。
   * 页面松手、失焦、关闭时会发 stop；服务端看门狗兜底。
   * 退出时再补发一次全 0（Ctrl+C 退出）。
@@ -32,20 +43,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 CMD_TOPIC = "/controller/cmd_vel"
-MAX_LINEAR = 0.10     # m/s，前进/后退/平移的绝对值上限（改这里）
-MAX_ANGULAR = 0.50    # rad/s，原地转向的绝对值上限（改这里）
-COMMAND_TIMEOUT = 0.5  # s，多久没收到网页指令就自动停车
-LOOP_HZ = 20           # 发布 Twist 的频率
-
-VALID_DIRECTIONS = (
-    "forward",       # 左摇杆上：linear.x = +
-    "backward",      # 左摇杆下：linear.x = -
-    "turn_left",     # 左摇杆左：angular.z = +
-    "turn_right",    # 左摇杆右：angular.z = -
-    "strafe_left",   # 右摇杆左：linear.y = +
-    "strafe_right",  # 右摇杆右：linear.y = -
-    "stop",
-)
+DEFAULT_MAX_LINEAR = 0.10   # m/s，网页滑块的默认值
+MAX_LINEAR_LIMIT = 0.50     # m/s，滑块上限（注意任务书正式运行要求 <=0.2 m/s）
+MAX_ANGULAR = 0.50          # rad/s，原地转向的绝对值上限（改这里）
+COMMAND_TIMEOUT = 0.5       # s，多久没收到网页指令就自动停车
+LOOP_HZ = 20                # 发布 Twist 的频率
 
 try:  # 允许在没装 ROS 的 Windows 电脑上做不依赖 ROS 的测试（--dry-run / unittest）
     import rclpy
@@ -57,73 +59,84 @@ except ImportError:  # pragma: no cover - 取决于运行环境
     Node = object
 
 
-def _clamp_magnitude(value):
-    """把 UI 传来的 0~1 幅度变成合法 float；非法值抛 ValueError。"""
+def _finite_float(value, name):
     try:
-        magnitude = float(value)
+        number = float(value)
     except (TypeError, ValueError):
-        raise ValueError("magnitude 必须是 0~1 的数字")
-    if not math.isfinite(magnitude):
-        raise ValueError("magnitude 必须是有限数字")
-    return max(0.0, min(1.0, magnitude))
+        raise ValueError("%s 必须是数字" % name)
+    if not math.isfinite(number):
+        raise ValueError("%s 必须是有限数字" % name)
+    return number
 
 
-def twist_for(direction, magnitude):
-    """把「方向 + 0~1 幅度」映射成 Twist 的 (linear.x, linear.y, angular.z)。
+def _clamp_unit(value, name="value"):
+    """把归一化分量限制在 -1~1。"""
+    number = _finite_float(value, name)
+    return max(-1.0, min(1.0, number))
 
-    一次只有一个方向非零。正负号来自厂家运动控制教程：
-      +x 前进，+y 机器人左边，+z 左转（逆时针）。
+
+def clamp_max_linear(value):
+    """最大线速度滑块范围 0 ~ 0.50 m/s（任务书正式运行要求 <=0.2 m/s）。"""
+    return max(0.0, min(MAX_LINEAR_LIMIT, _finite_float(value, "max_linear")))
+
+
+def sanitize_command(vx, vy, wz):
+    """校验 -1~1 的归一化指令；把 (vx, vy) 的模长限制在 1 以内。"""
+    vx = _clamp_unit(vx, "vx")
+    vy = _clamp_unit(vy, "vy")
+    wz = _clamp_unit(wz, "wz")
+    norm = math.hypot(vx, vy)
+    if norm > 1.0:
+        vx /= norm
+        vy /= norm
+    return (vx, vy, wz)
+
+
+def twist_for(vx, vy, wz, max_linear=DEFAULT_MAX_LINEAR):
+    """把归一化 (vx, vy, wz) 映射成 Twist 的 (linear.x, linear.y, angular.z)。
+
+    正负号来自厂家运动控制教程：+x 前进，+y 机器人左边，+z 左转（逆时针）。
+    总平移速度的模长永远不超过 max_linear。
     """
-    magnitude = _clamp_magnitude(magnitude)
-    if direction == "forward":
-        return (MAX_LINEAR * magnitude, 0.0, 0.0)
-    if direction == "backward":
-        return (-MAX_LINEAR * magnitude, 0.0, 0.0)
-    if direction == "turn_left":
-        return (0.0, 0.0, MAX_ANGULAR * magnitude)
-    if direction == "turn_right":
-        return (0.0, 0.0, -MAX_ANGULAR * magnitude)
-    if direction == "strafe_left":
-        return (0.0, MAX_LINEAR * magnitude, 0.0)
-    if direction == "strafe_right":
-        return (0.0, -MAX_LINEAR * magnitude, 0.0)
-    if direction == "stop":
-        return (0.0, 0.0, 0.0)
-    raise ValueError("未知方向: %r" % (direction,))
+    vx, vy, wz = sanitize_command(vx, vy, wz)
+    max_linear = clamp_max_linear(max_linear)
+    return (vx * max_linear, vy * max_linear, wz * MAX_ANGULAR)
 
 
 class TeleopState:
     """线程安全的「最近一次网页指令」保存处。
 
-    HTTP 线程写，ROS 定时器线程读。超过 timeout 没有新指令就视作 stop。
+    HTTP 线程写，ROS 定时器线程读。超过 timeout 没有新指令就视作全 0。
     """
 
     def __init__(self, timeout=COMMAND_TIMEOUT):
         self._lock = threading.Lock()
         self._timeout = float(timeout)
-        self._direction = "stop"
-        self._magnitude = 0.0
+        self._vx = 0.0
+        self._vy = 0.0
+        self._wz = 0.0
+        self._max_linear = DEFAULT_MAX_LINEAR
         self._updated_at = 0.0
 
-    def set_command(self, direction, magnitude, now=None):
-        if direction not in VALID_DIRECTIONS:
-            raise ValueError("未知方向: %r" % (direction,))
-        magnitude = _clamp_magnitude(magnitude)
-        if direction == "stop":
-            magnitude = 0.0
+    def set_command(self, vx, vy, wz, max_linear=None, now=None):
+        vx, vy, wz = sanitize_command(vx, vy, wz)
+        new_max_linear = None if max_linear is None else clamp_max_linear(max_linear)
         when = time.monotonic() if now is None else float(now)
         with self._lock:
-            self._direction = direction
-            self._magnitude = magnitude
+            self._vx = vx
+            self._vy = vy
+            self._wz = wz
+            if new_max_linear is not None:
+                self._max_linear = new_max_linear
             self._updated_at = when
 
     def snapshot(self, now=None):
-        """返回当前应执行的 (direction, magnitude)，看门狗超时就返回 stop。"""
+        """返回当前应执行的 (vx, vy, wz, max_linear)；看门狗超时则运动分量为 0。"""
         when = time.monotonic() if now is None else float(now)
         with self._lock:
             if when - self._updated_at > self._timeout:
-                return ("stop", 0.0)
-            return (self._direction, self._magnitude)
+                return (0.0, 0.0, 0.0, self._max_linear)
+            return (self._vx, self._vy, self._wz, self._max_linear)
 
 
 class TeleopHandler(BaseHTTPRequestHandler):
@@ -159,12 +172,14 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 return
             self._send(200, body, "text/html; charset=utf-8")
         elif path == "/api/status":
-            direction, magnitude = self.state.snapshot()
+            vx, vy, wz, max_linear = self.state.snapshot()
             self._json(200, {
                 "ok": True,
-                "direction": direction,
-                "magnitude": round(magnitude, 4),
-                "max_linear": MAX_LINEAR,
+                "vx": round(vx, 4),
+                "vy": round(vy, 4),
+                "wz": round(wz, 4),
+                "max_linear": round(max_linear, 4),
+                "max_linear_limit": MAX_LINEAR_LIMIT,
                 "max_angular": MAX_ANGULAR,
                 "topic": CMD_TOPIC,
             })
@@ -200,16 +215,18 @@ class TeleopHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/cmd":
-            direction = data.get("direction", "stop")
-            magnitude = data.get("magnitude", 0.0)
+            vx = data.get("vx", 0.0)
+            vy = data.get("vy", 0.0)
+            wz = data.get("wz", 0.0)
+            max_linear = data.get("max_linear")  # 缺省时保留上一次的设置
             try:
-                self.state.set_command(direction, magnitude)
+                self.state.set_command(vx, vy, wz, max_linear)
             except (TypeError, ValueError) as exc:
                 self._json(400, {"ok": False, "error": str(exc)})
                 return
             self._json(200, {"ok": True})
         elif path == "/api/stop":
-            self.state.set_command("stop", 0.0)
+            self.state.set_command(0.0, 0.0, 0.0)
             self._json(200, {"ok": True})
         else:
             self._json(404, {"ok": False, "error": "not found"})
@@ -236,8 +253,8 @@ class TeleopNode(Node):
         self.get_logger().info("teleop 发布话题: %s" % CMD_TOPIC)
 
     def _on_timer(self):
-        direction, magnitude = self.state.snapshot()
-        lx, ly, az = twist_for(direction, magnitude)
+        vx, vy, wz, max_linear = self.state.snapshot()
+        lx, ly, az = twist_for(vx, vy, wz, max_linear)
         msg = Twist()
         msg.linear.x = float(lx)
         msg.linear.y = float(ly)
@@ -283,7 +300,7 @@ def main(argv=None):
                 time.sleep(0.2)
                 current = state.snapshot()
                 if current != last:
-                    print("[teleop] %s  mag=%.2f" % current, flush=True)
+                    print("[teleop] vx=%.2f vy=%.2f wz=%.2f max=%.2f m/s" % current, flush=True)
                     last = current
         except KeyboardInterrupt:
             pass
