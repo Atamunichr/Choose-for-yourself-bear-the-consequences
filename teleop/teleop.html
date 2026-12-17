@@ -190,6 +190,21 @@
   .keys[open] summary { margin-bottom: 8px; }
   .keys .keygrid { margin-top: 0; }
   footer { margin-top: 6px; font-size: 10px; }
+
+  .pads.disabled.tracking { opacity: .95; filter: none; }
+  @media (min-width: 1000px) {
+    body.sim-on .app { display: grid; grid-template-columns: 420px minmax(0, 1fr) 300px;
+      grid-template-areas: "header header header" "source source source" "pads sim side" "footer footer footer";
+      column-gap: 14px; row-gap: 8px; align-content: start; }
+    body.sim-on header { grid-area: header; margin-bottom: 0; }
+    body.sim-on .sourcebar { grid-area: source; margin-bottom: 0; }
+    body.sim-on main { display: contents; }
+    body.sim-on .pads { grid-area: pads; align-self: start; }
+    body.sim-on #simulator { grid-area: sim; margin-bottom: 0; }
+    body.sim-on .side { grid-area: side; }
+    body.sim-on .pads .cardhead { min-height: 58px; }
+    body.sim-on footer { grid-area: footer; margin-top: 0; }
+  }
 </style>
 </head>
 <body>
@@ -408,6 +423,11 @@
       get y() { return s.y; },
       reset: release,
       render: render,
+      setVisual: function (x, y) {
+        s.x = Math.max(-1, Math.min(1, x));
+        s.y = Math.max(-1, Math.min(1, y));
+        render();
+      },
       kind: kind
     };
   }
@@ -632,6 +652,25 @@
     padInfoEl.className = cls;
   }
 
+  function updateGamepadVisual(gp) {
+    if (inputMode !== 'gamepad') {
+      padsEl.classList.remove('tracking');
+      return;
+    }
+    if (!gp) {
+      leftStick.setVisual(0, 0);
+      rightStick.setVisual(0, 0);
+      padsEl.classList.remove('tracking');
+      return;
+    }
+    var ax = gp.axes || [];
+    leftStick.setVisual(applyAxisDeadzone(ax[0] || 0, GAMEPAD_DEADZONE),
+                        applyAxisDeadzone(-(ax[1] || 0), GAMEPAD_DEADZONE));
+    var rd = applyRadialDeadzone(ax[2] || 0, -(ax[3] || 0), GAMEPAD_DEADZONE);
+    rightStick.setVisual(rd ? rd.x : 0, rd ? rd.y : 0);
+    padsEl.classList.add('tracking');
+  }
+
   function clearEstop() {
     estopLatched = false;
     estopEl.classList.remove('latched');
@@ -648,6 +687,7 @@
     modeSticksEl.setAttribute('aria-pressed', inputMode === 'sticks' ? 'true' : 'false');
     modeGamepadEl.setAttribute('aria-pressed', inputMode === 'gamepad' ? 'true' : 'false');
     padsEl.classList.toggle('disabled', inputMode === 'gamepad');
+    if (inputMode !== 'gamepad') padsEl.classList.remove('tracking');
     lastPadInfo = '';
     refreshGamepadUi();
   }
@@ -766,6 +806,7 @@
   var simStatsEl = document.getElementById('simstats');
 
   if (SIM) {
+    document.body.classList.add('sim-on');
     simulatorEl.hidden = false;
     simLinkEl.textContent = '← 返回实车遥控';
     simLinkEl.href = '/';
@@ -901,6 +942,7 @@
   function tick() {
     var gp = getGamepad();
     processGamepadButtons(gp);
+    updateGamepadVisual(gp);
     var cmd = resolveCommand();
     updateReadout(cmd);
     refreshGamepadUi();
