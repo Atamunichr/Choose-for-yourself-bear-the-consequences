@@ -24,9 +24,9 @@ class TwistMappingTests(unittest.TestCase):
     def test_turn_directions(self):
         lx, ly, az = teleop_web.twist_for(0.0, 0.0, 1.0)
         self.assertEqual((lx, ly), (0.0, 0.0))
-        self.assertAlmostEqual(az, teleop_web.MAX_ANGULAR)
+        self.assertAlmostEqual(az, teleop_web.DEFAULT_MAX_ANGULAR)
         _, _, az = teleop_web.twist_for(0.0, 0.0, -1.0)
-        self.assertAlmostEqual(az, -teleop_web.MAX_ANGULAR)
+        self.assertAlmostEqual(az, -teleop_web.DEFAULT_MAX_ANGULAR)
 
     def test_strafe_directions(self):
         # 厂家方向约定：+y 是机器人左边
@@ -59,6 +59,12 @@ class TwistMappingTests(unittest.TestCase):
         self.assertAlmostEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 5.0)[0], teleop_web.MAX_LINEAR_LIMIT)
         self.assertEqual(teleop_web.twist_for(1.0, 0.0, 0.0, 0.0)[0], 0.0)
 
+    def test_max_angular_slider_and_limit(self):
+        self.assertAlmostEqual(teleop_web.twist_for(0.0, 0.0, 1.0, 0.1, 1.0)[2], 1.0)
+        self.assertAlmostEqual(teleop_web.twist_for(0.0, 0.0, 1.0, 0.1, 1.25)[2], 1.25)
+        self.assertAlmostEqual(teleop_web.twist_for(0.0, 0.0, 1.0, 0.1, 9.0)[2], teleop_web.MAX_ANGULAR_LIMIT)
+        self.assertEqual(teleop_web.twist_for(0.0, 0.0, 1.0, 0.1, 0.0)[2], 0.0)
+
     def test_bad_values_rejected(self):
         with self.assertRaises(ValueError):
             teleop_web.twist_for(float("nan"), 0.0, 0.0)
@@ -71,14 +77,14 @@ class TwistMappingTests(unittest.TestCase):
 class TeleopStateTests(unittest.TestCase):
     def test_starts_stopped(self):
         state = teleop_web.TeleopState(timeout=0.5)
-        self.assertEqual(state.snapshot(now=100.0), (0.0, 0.0, 0.0, teleop_web.DEFAULT_MAX_LINEAR))
+        self.assertEqual(state.snapshot(now=100.0), (0.0, 0.0, 0.0, teleop_web.DEFAULT_MAX_LINEAR, teleop_web.DEFAULT_MAX_ANGULAR))
 
     def test_command_and_timeout(self):
         state = teleop_web.TeleopState(timeout=0.5)
-        state.set_command(0.5, -0.25, 0.75, 0.15, now=100.0)
-        self.assertEqual(state.snapshot(now=100.2), (0.5, -0.25, 0.75, 0.15))
-        self.assertEqual(state.snapshot(now=100.5), (0.5, -0.25, 0.75, 0.15))
-        self.assertEqual(state.snapshot(now=100.51), (0.0, 0.0, 0.0, 0.15))
+        state.set_command(0.5, -0.25, 0.75, 0.15, 0.75, now=100.0)
+        self.assertEqual(state.snapshot(now=100.2), (0.5, -0.25, 0.75, 0.15, 0.75))
+        self.assertEqual(state.snapshot(now=100.5), (0.5, -0.25, 0.75, 0.15, 0.75))
+        self.assertEqual(state.snapshot(now=100.51), (0.0, 0.0, 0.0, 0.15, 0.75))
 
     def test_max_linear_persists_after_stop(self):
         state = teleop_web.TeleopState()
@@ -88,10 +94,11 @@ class TeleopStateTests(unittest.TestCase):
 
     def test_clamps_axes_and_max_speed(self):
         state = teleop_web.TeleopState()
-        state.set_command(9.0, 9.0, -9.0, max_linear=9.0, now=100.0)
-        vx, vy, wz, max_linear = state.snapshot(now=100.0)
+        state.set_command(9.0, 9.0, -9.0, 9.0, 9.0, now=100.0)
+        vx, vy, wz, max_linear, max_angular = state.snapshot(now=100.0)
         self.assertAlmostEqual(wz, -1.0)
         self.assertAlmostEqual(max_linear, teleop_web.MAX_LINEAR_LIMIT)
+        self.assertAlmostEqual(max_angular, teleop_web.MAX_ANGULAR_LIMIT)
         self.assertAlmostEqual((vx * vx + vy * vy) ** 0.5, 1.0)
 
 
@@ -125,6 +132,7 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("left-mix", body)
             self.assertIn("allow-both", body)
             self.assertIn("max-linear", body)
+            self.assertIn("max-angular", body)
             self.assertIn("var inputMode = 'gamepad'", body)
             self.assertIn("线速度 0.000 m/s · 转向 0.000 rad/s", body)
             self.assertIn('<details class="card keys">', body)
@@ -137,10 +145,11 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("simcanvas", body)
 
     def test_cmd_round_trip(self):
-        response = self._post("/api/cmd", {"vx": 0.5, "vy": -0.5, "wz": 0.25, "max_linear": 0.15})
+        response = self._post("/api/cmd", {"vx": 0.5, "vy": -0.5, "wz": 0.25, "max_linear": 0.15, "max_angular": 0.75})
         self.assertEqual(response.status, 200)
         self.assertEqual(self.state.snapshot()[:3], (0.5, -0.5, 0.25))
         self.assertAlmostEqual(self.state.snapshot()[3], 0.15)
+        self.assertAlmostEqual(self.state.snapshot()[4], 0.75)
 
         with urllib.request.urlopen("http://127.0.0.1:%d/api/status" % self.port, timeout=3) as res:
             status = json.loads(res.read().decode("utf-8"))
@@ -149,7 +158,8 @@ class HttpApiTests(unittest.TestCase):
             self.assertAlmostEqual(status["wz"], 0.25)
             self.assertAlmostEqual(status["max_linear"], 0.15)
             self.assertAlmostEqual(status["max_linear_limit"], teleop_web.MAX_LINEAR_LIMIT)
-            self.assertAlmostEqual(status["max_angular"], teleop_web.MAX_ANGULAR)
+            self.assertAlmostEqual(status["max_angular"], 0.75)
+            self.assertAlmostEqual(status["max_angular_limit"], teleop_web.MAX_ANGULAR_LIMIT)
 
     def test_stop_endpoint(self):
         self._post("/api/cmd", {"vx": 1.0, "vy": 0.0, "wz": 0.0}).read()

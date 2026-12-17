@@ -271,7 +271,7 @@
         <div id="speed" class="speed">线速度 0.000 m/s · 转向 0.000 rad/s</div>
         <div id="hint" class="hint">松开即停 · 摇杆回中</div>
         <div class="limits">
-          线速度上限 <b id="max-linear-shown">0.10</b> m/s · 转向上限 <b>0.50</b> rad/s · 看门狗 <b>0.5</b> s
+          线速度上限 <b id="max-linear-shown">0.10</b> m/s · 转向上限 <b id="max-angular-shown">0.50</b> rad/s · 看门狗 <b>0.5</b> s
         </div>
       </section>
 
@@ -283,6 +283,10 @@
         <div class="settings-row"><label for="max-linear">最大线速度</label><output id="max-linear-val">0.10 m/s</output></div>
         <input id="max-linear" type="range" min="0.01" max="0.50" step="0.01" value="0.10">
         <p class="setting-help">0.01–0.50 m/s，默认 0.10；斜向/叠加按线速度向量总长度限幅。任务书正式运行限速 0.2 m/s。</p>
+        <div class="settings-row"><label for="max-angular">最大角速度</label><output id="max-angular-val">0.50 rad/s</output></div>
+        <input id="max-angular" type="range" min="0.05" max="2.00" step="0.05" value="0.50">
+        <p class="setting-help">0.05–2.00 rad/s，默认 0.50（厂家教程建议范围到 2.0）。</p>
+
 
         <div class="settings-row"><label for="left-mix">左摇杆混合强度</label><output id="left-mix-val">100%</output></div>
         <input id="left-mix" type="range" min="0" max="100" step="5" value="100">
@@ -321,6 +325,7 @@
   var MAX_LINEAR = 0.10;        // 当前最大线速度（滑块可调）
   var MAX_LINEAR_LIMIT = 0.50;  // 滑块上限（任务书正式运行限速 0.2 m/s）
   var MAX_ANGULAR = 0.50;
+  var MAX_ANGULAR_LIMIT = 2.00;
   var DEADZONE = 0.10;
   var GAMEPAD_DEADZONE = 0.18;
   var TICK_MS = 50;
@@ -562,6 +567,9 @@
   var maxLinearEl = document.getElementById('max-linear');
   var maxLinearValEl = document.getElementById('max-linear-val');
   var maxLinearShownEl = document.getElementById('max-linear-shown');
+  var maxAngularEl = document.getElementById('max-angular');
+  var maxAngularValEl = document.getElementById('max-angular-val');
+  var maxAngularShownEl = document.getElementById('max-angular-shown');
   var leftMixEl = document.getElementById('left-mix');
   var leftMixValEl = document.getElementById('left-mix-val');
   var allowBothEl = document.getElementById('allow-both');
@@ -588,6 +596,11 @@
     if (isFinite(ml)) MAX_LINEAR = Math.max(0.01, Math.min(MAX_LINEAR_LIMIT, ml));
     maxLinearValEl.textContent = MAX_LINEAR.toFixed(2) + ' m/s';
     maxLinearShownEl.textContent = MAX_LINEAR.toFixed(2);
+
+    var ma = Number(maxAngularEl.value);
+    if (isFinite(ma)) MAX_ANGULAR = Math.max(0.05, Math.min(MAX_ANGULAR_LIMIT, ma));
+    maxAngularValEl.textContent = MAX_ANGULAR.toFixed(2) + ' rad/s';
+    maxAngularShownEl.textContent = MAX_ANGULAR.toFixed(2);
 
     var mv = Number(leftMixEl.value);
     leftMix = Math.max(0, Math.min(100, isFinite(mv) ? mv : 100)) / 100;
@@ -725,9 +738,11 @@
   });
 
   maxLinearEl.addEventListener('input', applySettings);
+  maxAngularEl.addEventListener('input', applySettings);
   leftMixEl.addEventListener('input', applySettings);
   allowBothEl.addEventListener('change', function () { applySettings(); allowBothEl.blur(); });
   maxLinearEl.addEventListener('change', function () { applySettings(); maxLinearEl.blur(); });
+  maxAngularEl.addEventListener('change', function () { applySettings(); maxAngularEl.blur(); });
   leftMixEl.addEventListener('change', function () { applySettings(); leftMixEl.blur(); });
   document.addEventListener('click', function (e) {
     if (e.target && e.target.tagName === 'BUTTON') e.target.blur();
@@ -906,7 +921,7 @@
     fetch('/api/cmd', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vx: cmd.vx, vy: cmd.vy, wz: cmd.wz, max_linear: MAX_LINEAR }),
+      body: JSON.stringify({ vx: cmd.vx, vy: cmd.vy, wz: cmd.wz, max_linear: MAX_LINEAR, max_angular: MAX_ANGULAR }),
       cache: 'no-store'
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);

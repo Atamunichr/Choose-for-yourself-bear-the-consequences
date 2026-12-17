@@ -14,7 +14,7 @@
 指令约定（页面已经做好方向/混合，服务端只做归一化和限幅）：
   vx: +1 前进，-1 后退        -> linear.x = vx * max_linear（m/s）
   vy: +1 向左，-1 向右        -> linear.y = vy * max_linear（m/s）
-  wz: +1 左转，-1 右转        -> angular.z = wz * MAX_ANGULAR（rad/s）
+  wz: +1 左转，-1 右转        -> angular.z = wz * max_angular（rad/s）
   线速度向量 (vx, vy) 的模长若大于 1，会被缩放到 1，因此总平移速度 <= max_linear。
 
 页面可以调：
@@ -22,9 +22,10 @@
   * 右摇杆 8 方向平移（前后左右 + 4 斜向）
   * 同时推两个摇杆是否叠加
   * 最大线速度 max_linear（滑块上限 0.50 m/s，默认 0.10；任务书正式运行 ≤0.2 m/s）
+  * 最大角速度 max_angular（滑块 0.05~2.00 rad/s，默认 0.50）
 
 安全设计：
-  * 线速度/角速度上限；滑块最高 0.50 m/s（注意：任务书要求正式运行 <= 0.2 m/s）。
+  * 线速度/角速度上限都可调；线速度滑块最高 0.50 m/s（注意：任务书要求正式运行 <= 0.2 m/s）。
   * 超过 COMMAND_TIMEOUT 秒没有新指令，自动发全 0。
   * 页面松手、失焦、关闭时会发 stop；服务端看门狗兜底。
   * 退出时再补发一次全 0（Ctrl+C 退出）。
@@ -45,7 +46,8 @@ from pathlib import Path
 CMD_TOPIC = "/controller/cmd_vel"
 DEFAULT_MAX_LINEAR = 0.10   # m/s，网页滑块的默认值
 MAX_LINEAR_LIMIT = 0.50     # m/s，滑块上限（注意任务书正式运行要求 <=0.2 m/s）
-MAX_ANGULAR = 0.50          # rad/s，原地转向的绝对值上限（改这里）
+DEFAULT_MAX_ANGULAR = 0.50  # rad/s，网页滑块默认值
+MAX_ANGULAR_LIMIT = 2.00    # rad/s，滑块上限（厂家教程建议 -2~2）
 COMMAND_TIMEOUT = 0.5       # s，多久没收到网页指令就自动停车
 LOOP_HZ = 20                # 发布 Twist 的频率
 
@@ -80,6 +82,11 @@ def clamp_max_linear(value):
     return max(0.0, min(MAX_LINEAR_LIMIT, _finite_float(value, "max_linear")))
 
 
+def clamp_max_angular(value):
+    """最大角速度滑块范围 0 ~ 2.00 rad/s（厂家教程建议 -2~2）。"""
+    return max(0.0, min(MAX_ANGULAR_LIMIT, _finite_float(value, "max_angular")))
+
+
 def sanitize_command(vx, vy, wz):
     """校验 -1~1 的归一化指令；把 (vx, vy) 的模长限制在 1 以内。"""
     vx = _clamp_unit(vx, "vx")
@@ -92,7 +99,7 @@ def sanitize_command(vx, vy, wz):
     return (vx, vy, wz)
 
 
-def twist_for(vx, vy, wz, max_linear=DEFAULT_MAX_LINEAR):
+def twist_for(vx, vy, wz, max_linear=DEFAULT_MAX_LINEAR, max_angular=DEFAULT_MAX_ANGULAR):
     """把归一化 (vx, vy, wz) 映射成 Twist 的 (linear.x, linear.y, angular.z)。
 
     正负号来自厂家运动控制教程：+x 前进，+y 机器人左边，+z 左转（逆时针）。
@@ -100,7 +107,8 @@ def twist_for(vx, vy, wz, max_linear=DEFAULT_MAX_LINEAR):
     """
     vx, vy, wz = sanitize_command(vx, vy, wz)
     max_linear = clamp_max_linear(max_linear)
-    return (vx * max_linear, vy * max_linear, wz * MAX_ANGULAR)
+    max_angular = clamp_max_angular(max_angular)
+    return (vx * max_linear, vy * max_linear, wz * max_angular)
 
 
 class TeleopState:
@@ -116,11 +124,13 @@ class TeleopState:
         self._vy = 0.0
         self._wz = 0.0
         self._max_linear = DEFAULT_MAX_LINEAR
+        self._max_angular = DEFAULT_MAX_ANGULAR
         self._updated_at = 0.0
 
-    def set_command(self, vx, vy, wz, max_linear=None, now=None):
+    def set_command(self, vx, vy, wz, max_linear=None, max_angular=None, now=None):
         vx, vy, wz = sanitize_command(vx, vy, wz)
         new_max_linear = None if max_linear is None else clamp_max_linear(max_linear)
+        new_max_angular = None if max_angular is None else clamp_max_angular(max_angular)
         when = time.monotonic() if now is None else float(now)
         with self._lock:
             self._vx = vx
@@ -128,15 +138,17 @@ class TeleopState:
             self._wz = wz
             if new_max_linear is not None:
                 self._max_linear = new_max_linear
+            if new_max_angular is not None:
+                self._max_angular = new_max_angular
             self._updated_at = when
 
     def snapshot(self, now=None):
-        """返回当前应执行的 (vx, vy, wz, max_linear)；看门狗超时则运动分量为 0。"""
+        """返回当前应执行的 (vx, vy, wz, max_linear, max_angular)；看门狗超时则运动分量为 0。"""
         when = time.monotonic() if now is None else float(now)
         with self._lock:
             if when - self._updated_at > self._timeout:
-                return (0.0, 0.0, 0.0, self._max_linear)
-            return (self._vx, self._vy, self._wz, self._max_linear)
+                return (0.0, 0.0, 0.0, self._max_linear, self._max_angular)
+            return (self._vx, self._vy, self._wz, self._max_linear, self._max_angular)
 
 
 class TeleopHandler(BaseHTTPRequestHandler):
@@ -172,7 +184,7 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 return
             self._send(200, body, "text/html; charset=utf-8")
         elif path == "/api/status":
-            vx, vy, wz, max_linear = self.state.snapshot()
+            vx, vy, wz, max_linear, max_angular = self.state.snapshot()
             self._json(200, {
                 "ok": True,
                 "vx": round(vx, 4),
@@ -180,7 +192,8 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 "wz": round(wz, 4),
                 "max_linear": round(max_linear, 4),
                 "max_linear_limit": MAX_LINEAR_LIMIT,
-                "max_angular": MAX_ANGULAR,
+                "max_angular": round(max_angular, 4),
+                "max_angular_limit": MAX_ANGULAR_LIMIT,
                 "topic": CMD_TOPIC,
             })
         elif path == "/favicon.ico":
@@ -219,8 +232,9 @@ class TeleopHandler(BaseHTTPRequestHandler):
             vy = data.get("vy", 0.0)
             wz = data.get("wz", 0.0)
             max_linear = data.get("max_linear")  # 缺省时保留上一次的设置
+            max_angular = data.get("max_angular")
             try:
-                self.state.set_command(vx, vy, wz, max_linear)
+                self.state.set_command(vx, vy, wz, max_linear, max_angular)
             except (TypeError, ValueError) as exc:
                 self._json(400, {"ok": False, "error": str(exc)})
                 return
@@ -253,8 +267,8 @@ class TeleopNode(Node):
         self.get_logger().info("teleop 发布话题: %s" % CMD_TOPIC)
 
     def _on_timer(self):
-        vx, vy, wz, max_linear = self.state.snapshot()
-        lx, ly, az = twist_for(vx, vy, wz, max_linear)
+        vx, vy, wz, max_linear, max_angular = self.state.snapshot()
+        lx, ly, az = twist_for(vx, vy, wz, max_linear, max_angular)
         msg = Twist()
         msg.linear.x = float(lx)
         msg.linear.y = float(ly)
@@ -300,7 +314,7 @@ def main(argv=None):
                 time.sleep(0.2)
                 current = state.snapshot()
                 if current != last:
-                    print("[teleop] vx=%.2f vy=%.2f wz=%.2f max=%.2f m/s" % current, flush=True)
+                    print("[teleop] vx=%.2f vy=%.2f wz=%.2f max_lin=%.2f max_ang=%.2f" % current, flush=True)
                     last = current
         except KeyboardInterrupt:
             pass
