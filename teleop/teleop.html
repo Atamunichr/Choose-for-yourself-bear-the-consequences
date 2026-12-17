@@ -283,7 +283,7 @@
   var GAMEPAD_DEADZONE = 0.18;
   var TICK_MS = 50;
   var SIM = location.pathname.replace(/\/+$/, '') === '/sim' || new URLSearchParams(location.search).get('sim') === '1';
-  var inputMode = 'sticks';
+  var inputMode = 'gamepad';  // 默认手柄；没有手柄可点“虚拟摇杆 + 键盘”切换
   var leftMix = 1.0;    // 左摇杆混合强度 0~1
   var allowBoth = true; // 是否允许左右摇杆/多输入叠加
 
@@ -382,13 +382,21 @@
     return { x: x * k, y: y * k, len: scaled };
   }
 
-  function leftVectorFromAxes(x, y, deadzone) {
-    // 左摇杆：y=上下（前进为正），x=左右（右为正）。返回归一化 vx/vy/wz。
-    var d = applyRadialDeadzone(x, y, deadzone);
-    if (!d) return null;
+  function applyAxisDeadzone(value, deadzone) {
+    var a = Math.abs(value);
+    if (a <= deadzone) return 0;
+    return (value < 0 ? -1 : 1) * Math.min(1, (a - deadzone) / (1 - deadzone));
+  }
 
-    // 用角度比例判断“现在更偏向前还是转”；中间过渡带宽度由 leftMix 控制。
-    var angleFraction = Math.atan2(Math.abs(d.x), Math.abs(d.y)) / (Math.PI / 2);
+  function leftVectorFromAxes(x, y, deadzone) {
+    // 左摇杆：上下和左右用独立的死区/缩放，互不抢幅度。
+    // vx 只由上下（y）决定 => 同时转弯时线速度仍可达到上限；wz 只加转向。
+    var dx = applyAxisDeadzone(x, deadzone);
+    var dy = applyAxisDeadzone(y, deadzone);
+    if (dx === 0 && dy === 0) return null;
+
+    var len = Math.min(1, Math.hypot(dx, dy));
+    var angleFraction = Math.atan2(Math.abs(dx), Math.abs(dy)) / (Math.PI / 2);
     var turnWeight;
     if (leftMix <= 0) {
       turnWeight = angleFraction > 0.5 ? 1 : 0;   // 原来的主方向硬切换
@@ -396,9 +404,9 @@
       turnWeight = smoothstep(0.5 - 0.5 * leftMix, 0.5 + 0.5 * leftMix, angleFraction);
     }
     return {
-      vx: (d.y >= 0 ? 1 : -1) * d.len * (1 - turnWeight),
+      vx: dy,  // 不再乘 (1-turnWeight)，转向不从线速度里扣
       vy: 0,
-      wz: (d.x < 0 ? 1 : -1) * d.len * turnWeight
+      wz: (dx < 0 ? 1 : -1) * len * turnWeight
     };
   }
 
@@ -688,7 +696,7 @@
   modeGamepadEl.addEventListener('click', function () { setInputMode('gamepad'); });
   window.addEventListener('gamepadconnected', function () { lastPadInfo = ''; refreshGamepadUi(); });
   window.addEventListener('gamepaddisconnected', function () { lastPadInfo = ''; refreshGamepadUi(); });
-  setInputMode('sticks');
+  setInputMode('gamepad');  // 默认手柄模式
 
   // ---------- 离线仿真（浏览器本地，不发送给真车） ----------
   var sim = { x: 0.0, y: 0.0, yaw: Math.PI / 2, trail: [], lastTime: null, hitEdge: false };

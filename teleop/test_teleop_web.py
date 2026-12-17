@@ -125,6 +125,7 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("left-mix", body)
             self.assertIn("allow-both", body)
             self.assertIn("max-linear", body)
+            self.assertIn("var inputMode = 'gamepad'", body)
 
     def test_sim_page(self):
         with urllib.request.urlopen("http://127.0.0.1:%d/sim" % self.port, timeout=3) as res:
