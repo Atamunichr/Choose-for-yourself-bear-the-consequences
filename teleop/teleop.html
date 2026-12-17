@@ -193,7 +193,7 @@
 
   .pads.disabled.tracking { opacity: .95; filter: none; }
   @media (min-width: 1000px) {
-    body.sim-on .app { display: grid; grid-template-columns: 420px minmax(0, 1fr) 300px;
+    body.sim-on .app { display: grid; grid-template-columns: 300px minmax(0, 1fr) 300px;
       grid-template-areas: "header header header" "source source source" "pads sim side" "footer footer footer";
       column-gap: 14px; row-gap: 8px; align-content: start; }
     body.sim-on header { grid-area: header; margin-bottom: 0; }
@@ -202,7 +202,11 @@
     body.sim-on .pads { grid-area: pads; align-self: start; }
     body.sim-on #simulator { grid-area: sim; margin-bottom: 0; }
     body.sim-on .side { grid-area: side; }
-    body.sim-on .pads .cardhead { min-height: 58px; }
+    body.sim-on .pads .cardhead p { display: none; }
+    body.sim-on .pads .pad { max-width: 118px; }
+    body.sim-on .simwrap { max-width: 420px; }
+    body.sim-on .knob { width: 42px; height: 42px; }
+    body.sim-on .dir { font-size: 9px; }
     body.sim-on footer { grid-area: footer; margin-top: 0; }
   }
 </style>
@@ -639,7 +643,7 @@
       cls = 'padinfo warn';
     } else if (gp) {
       var nm = (gp.id || '手柄').split('(')[0].trim() || '手柄';
-      text = '已检测到：' + nm + ' · 左/右摇杆 · Y 急停 · X 解除';
+      text = '已检测到：' + nm + ' · 左/右摇杆 · ABXY 急停 · LB/LT/RB/RT 解除';
       cls = 'padinfo ok';
     } else {
       text = '未检测到手柄 · 接上后按一下手柄任意键';
@@ -694,12 +698,15 @@
 
   function processGamepadButtons(gp) {
     if (inputMode !== 'gamepad' || !gp || !gp.buttons) return;
-    var y = !!(gp.buttons[3] && gp.buttons[3].pressed);
-    var x = !!(gp.buttons[2] && gp.buttons[2].pressed);
-    if (y && !prevGamepadButtons[3]) latchEstop();
-    if (x && !prevGamepadButtons[2] && estopLatched) clearEstop();
-    prevGamepadButtons[3] = y;
-    prevGamepadButtons[2] = x;
+    var i, face = false, clear = false;
+    // 标准 Gamepad mapping：0=A 1=B 2=X 3=Y；4=LB 5=RB 6=LT 7=RT
+    for (i = 0; i < 4; i++) if (gp.buttons[i] && gp.buttons[i].pressed) face = true;
+    for (i = 4; i < 8; i++) if (gp.buttons[i] && gp.buttons[i].pressed) clear = true;
+    var faceEdge = face && !prevGamepadButtons.face;
+    if (faceEdge) latchEstop();
+    if (clear && !prevGamepadButtons.clear && estopLatched && !faceEdge) clearEstop();
+    prevGamepadButtons.face = face;
+    prevGamepadButtons.clear = clear;
   }
 
   var connKnown = null;

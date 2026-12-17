@@ -137,6 +137,8 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("线速度 0.000 m/s · 转向 0.000 rad/s", body)
             self.assertIn('<details class="card keys">', body)
             self.assertIn("updateGamepadVisual", body)
+            self.assertIn("ABXY 急停", body)
+            self.assertIn("LB/LT/RB/RT", body)
             self.assertIn("body.sim-on .app", body)
 
     def test_sim_page(self):
