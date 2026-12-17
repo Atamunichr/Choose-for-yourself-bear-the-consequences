@@ -146,6 +146,50 @@
   .setting-help { font-size: 11px; color: #6f879e; line-height: 1.45; margin: 0 0 4px; }
   .togglerow { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: #c5d9ec; cursor: pointer; }
   .togglerow input { width: 16px; height: 16px; accent-color: var(--teal); }
+
+  /* ---- compact layout: fit at 100% zoom (top = most important) ---- */
+  .app { padding: 14px 24px 8px; }
+  header { margin-bottom: 8px; align-items: center; }
+  .eyebrow { font-size: 10px; }
+  h1 { font-size: 26px; margin-top: 1px; }
+  .conn { font-size: 12px; padding: 6px 11px; }
+  .conn .dot { width: 8px; height: 8px; }
+  .sourcebar { margin-bottom: 10px; padding: 6px 12px; gap: 10px; }
+  .source-label { font-size: 10px; }
+  .modebtn { padding: 5px 11px; font-size: 12px; }
+  .padinfo { font-size: 11px; }
+  .simlink { font-size: 11px; }
+  main { gap: 14px; }
+  .pads { gap: 14px; }
+  .card { padding: 12px 14px 14px; border-radius: 16px; }
+  .cardhead h2 { font-size: 17px; }
+  .cardhead p { font-size: 11px; margin-top: 3px; }
+  .pad { max-width: 250px; margin-top: 6px; }
+  .dir { font-size: 11px; }
+  .dir.up { top: 10px; } .dir.down { bottom: 10px; }
+  .dir.left { left: 9px; } .dir.right { right: 9px; }
+  .stickhint { margin-top: 5px; font-size: 11px; }
+  .side { gap: 8px; }
+  .readout .label { font-size: 10px; }
+  .action { font-size: 22px; margin: 0; }
+  .speed { font-size: 12px; line-height: 1.4; font-weight: 600; }
+  .hint { min-height: 0; margin-top: 1px; font-size: 11px; line-height: 1.35; }
+  .limits { margin-top: 6px; padding-top: 5px; font-size: 11px; line-height: 1.45; }
+  .estop { padding: 8px 12px; font-size: 17px; border-radius: 12px; }
+  .resume { padding: 8px 12px; font-size: 12px; }
+  .settings h3 { margin: 0 0 4px; font-size: 13px; }
+  .settings-row { margin-top: 4px; font-size: 11px; }
+  .settings input[type="range"] { margin: 2px 0; }
+  .setting-help { font-size: 10px; line-height: 1.35; margin: 0; }
+  .togglerow { margin-top: 6px; font-size: 11px; }
+  .keys summary { cursor: pointer; font-size: 12px; color: #c5d9ec; display: flex; align-items: center; gap: 6px; list-style: none; }
+  .keys summary::-webkit-details-marker { display: none; }
+  .keys summary::before { content: "＋"; color: #7fb8ff; font-size: 11px; }
+  .keys[open] summary::before { content: "－"; }
+  .keys summary small { font-weight: 400; color: #7e96ad; font-size: 10px; }
+  .keys[open] summary { margin-bottom: 8px; }
+  .keys .keygrid { margin-top: 0; }
+  footer { margin-top: 6px; font-size: 10px; }
 </style>
 </head>
 <body>
@@ -224,20 +268,32 @@
       <section class="card readout" aria-live="polite">
         <div class="label">当前指令</div>
         <div id="action" class="action">停止</div>
-        <div id="speed" class="speed">0.000 m/s</div>
+        <div id="speed" class="speed">线速度 0.000 m/s · 转向 0.000 rad/s</div>
         <div id="hint" class="hint">松开即停 · 摇杆回中</div>
         <div class="limits">
-          当前最大线速度 <b id="max-linear-shown">0.10</b> m/s<br>
-          转向上限 <b>0.50</b> rad/s<br>
-          看门狗 <b>0.5</b> s 无指令自动停
+          线速度上限 <b id="max-linear-shown">0.10</b> m/s · 转向上限 <b>0.50</b> rad/s · 看门狗 <b>0.5</b> s
         </div>
       </section>
 
       <button id="estop" class="estop" type="button">急停 STOP</button>
       <button id="resume" class="resume" type="button" hidden>解除急停，恢复控制</button>
 
-      <section class="card keys">
-        <h3>键盘也可控制</h3>
+      <section class="card settings">
+        <h3>设置</h3>
+        <div class="settings-row"><label for="max-linear">最大线速度</label><output id="max-linear-val">0.10 m/s</output></div>
+        <input id="max-linear" type="range" min="0.01" max="0.50" step="0.01" value="0.10">
+        <p class="setting-help">0.01–0.50 m/s，默认 0.10；斜向/叠加按线速度向量总长度限幅。任务书正式运行限速 0.2 m/s。</p>
+
+        <div class="settings-row"><label for="left-mix">左摇杆混合强度</label><output id="left-mix-val">100%</output></div>
+        <input id="left-mix" type="range" min="0" max="100" step="5" value="100">
+        <p class="setting-help">0 = 原先只取主方向的硬切换；100 = 斜推平滑混合。线速度由上下分量决定，转向不再扣线速度。</p>
+
+        <label class="togglerow"><input id="allow-both" type="checkbox" checked> 允许同时操作多个输入（叠加）</label>
+        <p class="setting-help">关：同时推两个摇杆 / 键盘+摇杆 → 停车。</p>
+      </section>
+
+      <details class="card keys">
+        <summary>键盘也可控制 <small>WASD · ←→ · Space</small></summary>
         <div class="keygrid">
           <div><kbd>W</kbd>前进</div>
           <div><kbd>S</kbd>后退</div>
@@ -247,22 +303,8 @@
           <div><kbd>→</kbd>右移</div>
           <div><kbd>Space</kbd>急停</div>
         </div>
-        <p>按住才动，松开即停。同时按多个方向键会停；不同输入源可叠加（可在下方设置关闭）。</p>
-      </section>
-
-      <section class="card settings">
-        <h3>设置</h3>
-        <div class="settings-row"><label for="max-linear">最大线速度</label><output id="max-linear-val">0.10 m/s</output></div>
-        <input id="max-linear" type="range" min="0.01" max="0.50" step="0.01" value="0.10">
-        <p class="setting-help">范围 0.01–0.50 m/s，默认 0.10；斜向/叠加时按线速度向量的总长度限幅。注意任务书正式运行限速 0.2 m/s。</p>
-
-        <div class="settings-row"><label for="left-mix">左摇杆混合强度</label><output id="left-mix-val">100%</output></div>
-        <input id="left-mix" type="range" min="0" max="100" step="5" value="100">
-        <p class="setting-help">0 = 原来的“只取主方向”硬切换；100 = 斜推时平滑地边走边转。</p>
-
-        <label class="togglerow"><input id="allow-both" type="checkbox" checked> 允许同时操作多个输入（叠加）</label>
-        <p class="setting-help">关掉后：同时推两个摇杆（或键盘+摇杆）会停车。</p>
-      </section>
+        <p>按住才动，松开即停。同时按多个方向键会停；不同输入源可叠加（可在设置关闭）。</p>
+      </details>
     </aside>
   </main>
 
@@ -528,7 +570,7 @@
     var label = estopLatched ? '急停' : describeCommand(cmd);
     var lin = Math.hypot(cmd.vx, cmd.vy) * MAX_LINEAR;
     var ang = Math.abs(cmd.wz) * MAX_ANGULAR;
-    var speedText = 'v ' + lin.toFixed(3) + ' m/s · ω ' + ang.toFixed(3) + ' rad/s';
+    var speedText = '线速度 ' + lin.toFixed(3) + ' m/s · 转向 ' + ang.toFixed(3) + ' rad/s';
     var moving = lin > 1e-4 || ang > 1e-4;
     var hint = cmd.note || (moving ? '按住才动 · 松开即停' : '松开即停 · 摇杆回中');
 

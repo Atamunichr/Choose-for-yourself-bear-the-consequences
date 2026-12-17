@@ -126,6 +126,8 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("allow-both", body)
             self.assertIn("max-linear", body)
             self.assertIn("var inputMode = 'gamepad'", body)
+            self.assertIn("线速度 0.000 m/s · 转向 0.000 rad/s", body)
+            self.assertIn('<details class="card keys">', body)
 
     def test_sim_page(self):
         with urllib.request.urlopen("http://127.0.0.1:%d/sim" % self.port, timeout=3) as res:
