@@ -1,0 +1,5 @@
+{"tick":10,"t_ns":1800000000020000000,"epoch":2,"seq":10,"mode":"AUTO","scan_id":101,"v":0.12,"w":0,"reason":"drive","dry_run":true}
+{"tick":11,"t_ns":1800000000120000000,"epoch":2,"seq":11,"mode":"AUTO","scan_id":102,"v":0,"w":0.35,"reason":"turn","dry_run":true}
+{"tick":12,"t_ns":1800000000220000000,"epoch":2,"seq":12,"mode":"AUTO","scan_id":103,"v":0,"w":-0.35,"reason":"turn","dry_run":true}
+{"tick":13,"t_ns":1800000000320000000,"epoch":2,"seq":13,"mode":"AUTO","scan_id":104,"v":0,"w":0,"reason":"neutral","dry_run":true}
+{"tick":14,"t_ns":1800000000420000000,"epoch":2,"seq":14,"mode":"AUTO","scan_id":105,"v":0,"w":0,"reason":"neutral","dry_run":true}
