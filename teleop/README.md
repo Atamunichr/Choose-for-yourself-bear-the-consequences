@@ -12,6 +12,8 @@
 | `teleop.html` | 网页：双虚拟摇杆、键盘、手柄切换、急停、离线仿真画布 |
 | `test_teleop_web.py` | 离线单元测试（不需要 ROS / 不需要小车） |
 | `README.md` | 本文件 |
+| `start_sim.bat` | Windows 双击入口：启动本地仿真服务并自动打开浏览器 |
+| `start_sim.py` | `start_sim.bat` 调用的本地启动器（等端口就绪后开 `/sim`） |
 
 只用 Python 标准库 + ROS 2 自带库，不需要 pip 安装东西。
 
@@ -31,9 +33,10 @@
 | 手柄左摇杆 | 同左摇杆（连续混合） |
 | 手柄右摇杆 | 同右摇杆（8 向平移） |
 
-手柄模式下，**屏上两个虚拟摇杆的圆点会跟着真实手柄的左右摇杆移动**（`tracking`；只做显示，输入仍取自手柄）。
 | 手柄 `A/B/X/Y` 任意一个 | 急停（锁存） |
 | 手柄 `LB/LT/RB/RT` 任意一个 | 解除急停 |
+
+手柄模式下，**屏上两个虚拟摇杆的圆点会跟着真实手柄的左右摇杆移动**（`tracking`；只做显示，输入仍取自手柄）。
 
 ### 页面右侧的设置
 
@@ -47,10 +50,27 @@
 
 ## 先在电脑上试（不需要小车、不需要 ROS）
 
+### 最简单：双击 `start_sim.bat`
+
+在 `teleop` 文件夹里双击 **`start_sim.bat`**：它启动本地 `--dry-run` 服务，等端口就绪后自动在浏览器打开 `/sim` 页面。关掉这个窗口 / 按 Ctrl+C 就停止服务。
+
+`start_sim.bat` 会先试系统里的 `python`，这台电脑上 `python` 只是 Windows 商店的假别名，所以它会自动改用 DSH 自带的 Python。也可以命令行运行：
+
+```powershell
+cd D:\Learning\嵌入式\liangkai-拓展\teleop
+.\start_sim.bat                 # 自动开 /sim
+.\start_sim.bat --no-browser   # 只起服务
+.\start_sim.bat --port 8001    # 指定端口
+```
+
+> ⚠ 要用 `http://127.0.0.1:8000/sim` 打开页面，**不要直接双击 `teleop.html`**（`file://` 下仿真区不显示，`/api` 也连不上）。
+
+### 手动启动
+
 在 Windows 的 PowerShell 里：
 
 ```powershell
-cd D:\Learning\嵌入式\liangkai\teleop
+cd D:\Learning\嵌入式\liangkai-拓展\teleop
 python teleop_web.py --dry-run --bind 127.0.0.1
 ```
 
