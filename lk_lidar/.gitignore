@@ -1,0 +1,7 @@
+build/
+install/
+log/
+*.egg-info/
+*.db3
+*.mcap
+*.png
