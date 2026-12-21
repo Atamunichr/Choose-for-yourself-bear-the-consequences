@@ -1,0 +1,7 @@
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.md text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.cfg text eol=lf
+*.xml text eol=lf

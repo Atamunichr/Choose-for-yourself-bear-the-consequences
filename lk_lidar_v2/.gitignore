@@ -1,0 +1,10 @@
+/build/
+/install/
+/log/
+/results/
+*.egg-info/
+*.db3
+*.mcap
+*.pyc
+__pycache__/
+.pytest_cache/
