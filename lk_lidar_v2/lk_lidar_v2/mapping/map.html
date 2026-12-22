@@ -70,7 +70,7 @@ if(data){
  $('controls').style.display='none';$('note').textContent='等待地图和定位'
  async function poll(){try{let d=await(await fetch('/snapshot',{cache:'no-store'})).json()
  if(d){let first=!g;g=d.grid;source=d.kind;frame=d.frame;points=frame.path;cells=frame.cells
- $('note').textContent=d.note+' · '+new Date().toLocaleTimeString();if(first)fit();else draw()}}
+ $('note').textContent=d.kind+' · '+d.note+' · 刷新 '+new Date((d.wall_time||Date.now()/1000)*1000).toLocaleTimeString()+'（1秒自动刷新）';if(first)fit();else draw()}}
  catch{$('note').textContent='连接中断 · 保留最后画面'}setTimeout(poll,1000)}poll()
 }
 $('fit').onclick=()=>g&&fit();$('follow').onclick=()=>{follow=!follow;scale=Math.max(scale,6);draw()}
