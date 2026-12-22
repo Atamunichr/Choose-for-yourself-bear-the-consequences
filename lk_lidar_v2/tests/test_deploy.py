@@ -95,6 +95,12 @@ fi
         self.assertIn("<info>\n<-v>\n</scan_raw>", info)
         self.assertIn("<best_effort>\n<--field>\n<header>", info)
 
+    def test_inspect_from_source_only(self):
+        for mode in ("preflight", "monitor"):
+            out = self.invoke(mode)
+            self.assertIn("<lk_lidar_v2.inspect_ros>\n<" + mode + ">", out)
+            self.assertNotIn("ros2 run", out)
+
     def test_start_and_listen(self):
         out = self.invoke("start", LK_YAW_DEG="-90", LK_SCAN_TOPIC="/lidar/scan")
         for arg in ("yaw_deg:=-90.0", "max_age_ms:=1000", "timeout_ms:=500",

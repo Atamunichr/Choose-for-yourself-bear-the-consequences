@@ -13,6 +13,19 @@
 
 两次采样中，正前窗口的中位数相差 31.5 cm。两个近点都在这个窗口外，所以目标移远后，前方三区仍能测到近物。建议先移走纸箱采空场，再查近点是否随车体方向固定。保留原始回波，等实车排查。两帧间隔约 55.08 秒，缺少尺量真值和连续记录，无法据此判断误差或系统是否达到 5 Hz。
 
+## 复盘整合版行驶记录
+
+在本目录打开 PowerShell。用 Python 3.10 或更新版本运行下面的命令。复盘只用标准库，不需要 ROS 或 rosbags。
+
+```powershell
+python -B -X utf8 -m lk_lidar_v2.records ../../records.zip --out results/trial01
+Start-Process .\results\trial01\viewer.html
+```
+
+把输入路径换成当次的 `records.zip`，也能直接读取带有 records 目录的整合版 ZIP。多场次用 `--session 场次目录名` 指定。每次选择一个新输出目录。默认只在本地保留记录和报告。
+
+打开页面先看缺测限速，按左右箭头核对相邻控制周期。选“近点”后观察红点和前后几帧的距离变化。点击下方统计图选择角度，可定位下一次缺测、近点或远回波。页面显示的是速度指令和里程计轨迹。完整算法、文件说明和只读检查见 [行驶记录诊断说明](FIELD.md)。
+
 ## Windows 本机复现
 
 在包含 `run.sh` 的目录打开 PowerShell。使用 Python 3.10 或更新版本和 PyYAML，本机可先运行 `conda activate lk`。将 [S01_lidar](../S01_lidar/) 和 [patrol_interfaces](../patrol_interfaces/) 保留在本包的上一级。下列命令只读取原始文件。
