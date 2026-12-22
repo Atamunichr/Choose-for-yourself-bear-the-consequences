@@ -1,5 +1,7 @@
 # MentorPi 容器部署与回放
 
+**与组长整合版一起使用时**，启动前用 `bash run.sh preflight`，整合版已运行时用 `bash run.sh monitor`。这两个命令从源码运行，不需要启动本包的测距发布节点。整合版自行发布八方向消息，请勿同时运行下文的 `start`。详见 [只读检查与诊断](FIELD.md)。
+
 在树莓派宿主机用 `docker ps` 确认课程容器，按课程方式进入该容器的 Bash。核对 `whoami`、`echo "$HOME"` 和 `~/init_env.sh`，确认是课程给的环境脚本。将源码目录 `lk_lidar_v2` 放在容器内的 `~/lk_lidar_v2`，进入能看到 `run.sh` 的这一层。无需传输电脑上的 `results`、录包或测试依赖。
 
 保留容器原有的在线 `ROS_DOMAIN_ID`，未设置时按 0 处理。每个命令都在子进程读取 `~/init_env.sh`，自动过滤其行尾 CR。请勿 `source run.sh`。脚本不改厂家工作区，不启动驱动，也不向底盘发送指令。

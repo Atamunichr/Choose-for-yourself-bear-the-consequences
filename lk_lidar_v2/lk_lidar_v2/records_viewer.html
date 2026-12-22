@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>题目五 · 雷达实车复盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f2;color:#17333e;font:15px/1.55 "Microsoft YaHei",sans-serif}
+main{max-width:1180px;margin:auto;padding:22px 18px}header,nav,.row,.ctrl{display:flex;align-items:center;justify-content:space-between;gap:9px;flex-wrap:wrap}
+header{margin-bottom:16px}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:17px}small,.note,footer{font-size:13px;color:#526a75}b,.brand{color:#006e62}.brand{font:600 13px monospace;letter-spacing:1px}
+section{display:grid;grid-template-columns:1.65fr 1fr;gap:14px;margin-bottom:14px}article{border:1px solid #d9e1de;border-radius:15px;background:white;padding:18px;min-width:0}
+button,select{max-width:100%;color:inherit;background:white;border:1px solid #c6d4d5;padding:6px 10px;border-radius:8px;font:inherit;cursor:pointer}
+button:hover{background:#edf6f4}button:disabled{opacity:.4}button.active{color:white;background:#007467;border-color:#007467}nav{justify-content:flex-start;margin-bottom:12px}
+nav select{max-width:255px}.dark{background:#102f3a;color:#f2faf8;border:0}.dark small,.dark .note{color:#b9d6d9}.dark select{background:#204450;border-color:#648188}
+canvas{display:block;width:100%}#radar{max-width:355px;margin:0 auto}#chart,#hist{height:197px;cursor:crosshair}#map{height:205px;margin:6px 0}
+#seek{width:100%;accent-color:#007368;margin:11px 0}.ctrl{font:15px Consolas,monospace}.ctrl button{min-width:38px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:12px 0}
+.grid div{border-radius:8px;background:#e9f4ef;padding:8px}.grid b{display:block;font:600 20px/1.45 Consolas,monospace}
+#label{font-weight:bold;color:#934411}.note{margin-top:9px}.legend{font-size:13px;color:#4a636c;margin:7px 0}
+.amber{color:#a76011}.purple{color:#7546ab}.red{color:#aa3242}.read{font:14px/1.6 Consolas,monospace;color:#e1efee;overflow-wrap:anywhere}
+#session{overflow-wrap:anywhere}#summary{font-size:14px}.flag{background:#fff3df;color:#70411d;padding:10px;border-radius:7px;margin-top:9px;font-size:14px}
+#stamp{font-size:12px;overflow-wrap:anywhere}footer{padding:3px 0 18px}#freq{margin-top:5px}
+@media(max-width:850px){section{grid-template-columns:1fr}main{padding:13px 9px}article{padding:13px}nav button,nav select{font-size:13px}h1{font-size:22px}.grid{grid-template-columns:1fr 1fr}.grid b{font-size:17px}#pos{font-size:13px}}
+</style>
+<main><header><div><p class="brand">MENTORPI　 /　 LK　 /　 题目五</p><h1>雷达与速度 · 实车复盘</h1></div>
+<div><b id="session"></b><p id="summary"></p></div></header>
+<nav><button id="full">全程</button><button id="crawl">缺测限速</button><button id="close">近点</button><button id="turn">转向受阻</button>
+<select id="events" aria-label="选择事件"></select><button id="window">当前 ±3 秒</button></nav>
+<section><article>
+<div class="row"><h2>控制输出</h2><select id="axis" aria-label="速度分量"><option value="4">纵向速度 · m/s</option><option value="5">角速度 · rad/s</option><option value="8">横向速度 · m/s</option></select></div>
+<p class="legend"><b>━ 原始指令</b>　<span class="amber">■ 缺测限速</span>　<span class="purple">■ 额外限速估算</span>　<span class="red">■ 转向受阻 / 故障</span></p>
+<canvas id="chart" aria-label="速度指令时间线"></canvas>
+<div class="ctrl"><button id="prev" aria-label="上一条">←</button><button id="play">播放</button><span id="pos"></span><button id="next" aria-label="下一条">→</button></div>
+<input id="seek" type="range" min="0" value="0" aria-label="选择控制状态">
+<div class="row"><span id="mode"></span><span id="label"></span></div>
+<div class="grid"><div><small>纵向 m/s</small><b id="v"></b></div><div><small>转向 rad/s</small><b id="w"></b></div><div><small>正前 0° 格 m</small><b id="front"></b></div><div><small>前区最近 m</small><b id="minimum"></b></div></div>
+<div class="row"><h2>恢复条件对照</h2><select id="hold" aria-label="解除限速所需帧数"><option value="1">1 帧 · 原记录</option><option value="2">连续 2 帧</option><option value="3" selected>连续 3 帧</option><option value="4">连续 4 帧</option></select></div>
+<p class="flag" id="comparison"></p><p class="note">对同一段前进行驶记录延迟解除限速。图上始终保留原始指令，紫色仅为估算区间。结果不代表实际车速或新路线。</p>
+</article>
+<article class="dark"><div class="row"><h2>72 格扫描</h2><select id="scale" aria-label="半径"><option value="12">12 m</option><option value="2">2 m</option><option value="0.6">0.6 m</option></select></div>
+<canvas width="768" height="768" id="radar"></canvas>
+<small>青点为格内最近值，红点为近点或盲区警报。橙色外沿为缺测，浅紫外沿为恢复观察。半径外的测量点隐藏。</small>
+<p class="read" id="nearest"></p><p class="read" id="missing"></p><p class="read" id="alert"></p><small id="stamp"></small></article></section>
+<section><article><div class="row"><h2>各角度统计</h2><select id="metric" aria-label="统计类型"><option value="missing">缺测率</option><option value="near">近点与盲区次数</option><option value="suspect">疑似突变次数</option><option value="longest">最长连续缺测帧数</option><option value="far10">达到 10 m 的帧数</option></select></div>
+<canvas id="hist"></canvas><div class="row"><b id="angle"></b><button id="jump">定位下一个匹配帧</button></div>
+<p id="freq" class="note"></p><p class="note">点击任意柱子可选中方向。以车头为 0°，左侧为正。−5° 是车头偏右 5°。距离分布以每格最近值统计。</p></article>
+<article><div class="row"><h2>里程计轨迹</h2><small>圆点为当前记录附近位置</small></div><canvas id="map"></canvas><small id="pose"></small></article></section>
+<article><h2>记录完整性</h2><p id="integrity"></p><p class="note">所有近点保留原值。疑似突变要求当前距离 ≤18 cm，较上一连续帧及两侧均近至少 50 cm。0 表示近盲区警报，缺测表示未知。连续性按扫描编号和采集时间判断，跳号或间隔 ≥400 ms 后重新计数。所有标记仅用于排查。</p></article>
+<footer>点击曲线、移动滑块或用方向键逐条检查。报告由本地记录生成，不连接车辆。原始逐束回波和实际轮速无法从这些记录中还原。</footer></main>
+<script type="application/json" id="data">__LK_DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),txt=(id,v)=>$(id).textContent=v;
+const {summary:A,samples:S,frames:F,angles:H,events:E,trajectory:T}=JSON.parse($('data').textContent);
+const names={manual:'手动',auto:'自主',estop:'急停',fault:'故障',idle:'待命'};
+const deg=k=>(k*5+180)%360-180,fmt=d=>d==null?'缺测':d.toFixed(3);
+let i=0,l=0,h=S.length-1,sel=1,timer=null;
+const first=new Map(),ticks=new Map();S.forEach((s,j)=>{if(!first.has(s[1]))first.set(s[1],j);ticks.set(s[9],j)});
+const starts=f=>S.map((s,j)=>f(s)&&(!j||!f(S[j-1]))?j:-1).filter(j=>j>=0);
+const sets={crawl:starts(s=>s[7]=='gap_crawl'),turn:starts(s=>s[7]=='turn_blocked'),close:[...first].filter(([id])=>F[id]?.[4].length).map(a=>a[1])};
+txt('session',A.session);txt('summary',A.duration_s.toFixed(2)+' 秒 · '+A.scans+' 帧雷达 · '+A.status+' 条状态');
+txt('integrity','雷达 / 控制频率中位数 '+A.scan_hz_median.toFixed(2)+' / '+A.loop_hz_median.toFixed(2)+' Hz。雷达编号缺 '+A.skipped_ids+' 个，未配对状态 '+A.unpaired_status+' 条。八方向不一致 '+A.mismatches+' 项，盲区遮盖而未比较 '+A.blind_sectors+' 项。近点或盲区 '+A.near_frames+' 帧，其中疑似突变 '+A.suspect_frames+' 帧。');
+function fit(id){
+ let e=$(id),w=e.clientWidth,h=e.clientHeight,c=e.getContext('2d');e.width=w*2;e.height=h*2;c.scale(2,2);c.font='11px monospace';return [c,w,h]
+}
+function plot(){
+ const [c,w]=fit('chart'),k=+$('axis').value,n=+$('hold').value;
+ let low=0,high=0;for(let j=l;j<=h;j++){low=Math.min(low,S[j][k]);high=Math.max(high,S[j][k])}
+ if(high==low)high=.1;
+ const X=j=>44+(w-56)*(S[j][0]-S[l][0])/(S[h][0]-S[l][0]||1),Y=v=>169-152*(v-low)/(high-low);
+ for(let j=l;j<=h;j++){let s=S[j],col=s[2]=='fault'||s[7]=='turn_blocked'?'#ffd5d9':s[7]=='gap_crawl'?'#ffe1b3':s[10]&(1<<(n-1))?'#e6d4ff':null;
+ if(col){c.fillStyle=col;c.fillRect(X(j),10,Math.max(1,X(Math.min(h,j+1))-X(j)),159)}}
+ c.textAlign='right';for(let j=0;j<=4;j++){let val=low+(high-low)*j/4;c.fillStyle='#cedbd8';c.fillRect(44,Y(val),w-56,1);c.fillStyle='#536c75';c.fillText(val.toFixed(3),40,Y(val)+4);c.fillText((S[l][0]+(S[h][0]-S[l][0])*j/4).toFixed(1)+'s',Math.min(w,56+(w-56)*j/4),189)}
+ c.lineWidth=2;c.strokeStyle='#007665';c.beginPath();for(let j=l;j<=h;j++){if(j>l)c.lineTo(X(j),Y(S[j-1][k]));c.lineTo(X(j),Y(S[j][k]))}c.stroke();c.fillStyle='#142e39';c.fillRect(X(i)-1,9,2,161);c.beginPath();c.arc(X(i),Y(S[i][k]),4,0,7);c.fill();
+ let m=A.comparison[n-1];txt('comparison','前进限速 '+A.comparison[0].runs+' 段 → '+m.runs+' 段，额外限速约 '+m.extra_s.toFixed(2)+' 秒。')
+}
+function polar(frame){
+ let c=$('radar').getContext('2d'),scale=+$('scale').value;
+ c.setTransform(2,0,0,2,384,384);c.clearRect(-192,-192,384,384);c.lineWidth=1;c.font='12px sans-serif';c.textAlign='center';c.fillStyle='#cff0eb';c.strokeStyle='#43616d';
+ for(let k=1;k<=3;k++){c.beginPath();c.arc(0,0,51*k,0,7);c.stroke();c.fillText((scale*k/3).toFixed(2),20,51*k-3)}
+ for(let k=0;k<8;k++){let a=k*Math.PI/4;c.beginPath();c.moveTo(0,0);c.lineTo(-153*Math.sin(a),-153*Math.cos(a));c.stroke();c.fillText(['前','左前','左','左后','后','右后','右','右前'][k],-174*Math.sin(a),-174*Math.cos(a)+4)}
+ if(!frame){for(let id of ['nearest','missing','alert','stamp'])txt(id,'');txt('nearest','未配对雷达帧');return}
+ let [stamp,B,D,streak,near,reset,recovering]=frame,miss=[],min=Math.min(...B.filter(d=>d!=null));
+ B.forEach((d,k)=>{let a=-Math.PI/2-k*Math.PI/36;
+ if(d==null)miss.push(deg(k)+'°');
+ if(d==null||k===sel||recovering.includes(k)){
+ c.beginPath();c.arc(0,0,159,a-.038,a+.038);c.strokeStyle=d==null?'#ffb65b':k===sel?'#f9f9f9':'#c2b2ff';c.lineWidth=5;c.stroke()}
+ if(d!=null&&d<=scale){c.beginPath();c.arc(153*d/scale*Math.cos(a),153*d/scale*Math.sin(a),d<=.18?5:k===sel?4:2.7,0,7);c.fillStyle=d<=.18?'#ff7468':k===sel?'white':'#67e0cf';c.fill()}});
+ txt('nearest',Number.isFinite(min)?'最近 '+deg(B.indexOf(min))+'° / '+(min===0?'盲区警报':fmt(min)+' m'):'无有效点');
+ txt('missing','缺测 '+(miss.join('、')||'无'));txt('stamp','采集 '+stamp+' ns'+(reset?' · 连续性重置':''));
+ txt('alert',near.map(([a,d,u])=>a+'° '+(d===0?'盲区':fmt(d)+' m')+(u?' 疑似突变':'')).join(' · '));
+}
+function hist(){
+ let [c,w]=fit('hist'),metric=$('metric').value,vs=H.map(a=>a[metric]*(metric=='missing'?100/A.scans:1)),max=Math.max(1,...vs),dx=(w-23)/72;
+ c.textAlign='center';for(let j=0;j<72;j++){let k=(j+36)%72,x=12+j*dx,v=vs[k]/max*140;c.fillStyle=k===sel?'#d06827':'#18887c';c.fillRect(x,161-v,Math.max(1,dx-1),v);if(k===sel)c.fillRect(x,164,dx,4);
+ if(j%(w<400?18:9)==0){c.fillStyle='#4d6771';c.fillText(deg(k)+'°',Math.max(x+dx/2,18),185)}}
+ let a=H[sel];txt('angle',a.deg+'°　'+$('metric').selectedOptions[0].text+' '+(metric=='missing'?vs[sel].toFixed(1)+'%':vs[sel]));
+ let f=F[S[i][1]],n=f?.[3][sel];txt('freq','全程缺测 '+a.missing+' 帧，最长连续 '+a.longest+' 帧，近点或盲区 '+a.near+' 帧。'+(!f?'':('当前 '+fmt(f[1][sel])+(n===0?' 盲区警报':n<0?'，已连续缺测 '+(-n)+' 帧':' m，连续有值 '+n+' 帧'))));
+ $('jump').disabled=!vs[sel];
+}
+function map(){
+ let [c,w,h]=fit('map');if(!T.length){txt('pose','未记录里程计');return}
+ let minx=Infinity,maxx=-Infinity,miny=Infinity,maxy=-Infinity,idx=0;
+ T.forEach((a,j)=>{minx=Math.min(minx,a.x_m);maxx=Math.max(maxx,a.x_m);miny=Math.min(miny,a.y_m);maxy=Math.max(maxy,a.y_m);if(Math.abs(a.time_s-S[i][0])<Math.abs(T[idx].time_s-S[i][0]))idx=j});
+ let m=Math.min((w-32)/(maxx-minx||.01),(h-28)/(maxy-miny||.01)),X=a=>w/2+(a.x_m-(maxx+minx)/2)*m,Y=a=>h/2-(a.y_m-(maxy+miny)/2)*m;
+ c.strokeStyle='#b2c8c7';c.lineWidth=2;c.beginPath();T.forEach(a=>c.lineTo(X(a),Y(a)));c.stroke();
+ c.strokeStyle='#007869';c.beginPath();for(let j=0;j<=idx;j++)c.lineTo(X(T[j]),Y(T[j]));c.stroke();
+ let a=T[idx];c.fillStyle='#e47230';c.beginPath();c.arc(X(a),Y(a),5,0,7);c.fill();txt('pose','x '+fmt(a.x_m)+' m　y '+fmt(a.y_m)+' m　偏航 '+(a.yaw_rad*180/Math.PI).toFixed(1)+'°')
+}
+function show(j){
+ i=Math.max(l,Math.min(h,j));let [t,id,state,reason,v,w,key]=S[i],f=F[id];$('seek').value=i;
+ $('prev').disabled=i==l;$('next').disabled=i==h;txt('pos',t.toFixed(3)+' s　#'+id);
+ txt('mode',(names[state]||state)+'　按键 '+(key=='NONE'?'—':key));txt('label',reason);
+ txt('v',fmt(v));txt('w',fmt(w));txt('front',fmt(f?.[1][0]));txt('minimum',fmt(f?.[2][0]));
+ plot();polar(f);hist();map()
+}
+function stop(){clearTimeout(timer);timer=null;txt('play','播放')}
+function view(j,all=false){
+ stop();l=all?0:j;h=all?S.length-1:j;
+ if(!all){while(l>0&&S[l-1][0]>=S[j][0]-3)l--;while(h<S.length-1&&S[h+1][0]<=S[j][0]+3)h++}
+ $('seek').min=l;$('seek').max=h;show(j)
+}
+function select(j){stop();show(j)}
+function play(){if(i>=h){stop();return}timer=setTimeout(()=>{show(i+1);play()},Math.max(10,1000*(S[i+1][0]-S[i][0])))}
+$('play').onclick=()=>{if(timer!==null)return stop();if(i==h)show(l);txt('play','暂停');play()};
+$('full').onclick=()=>view(i,true);$('window').onclick=()=>view(i);
+for(let [id,ids] of Object.entries(sets)){
+ $(id).disabled=!ids.length;$(id).textContent+=' · '+ids.length;
+ $(id).onclick=()=>{let j=ids.find(k=>k>i)??ids[0];$('axis').value=id=='turn'?'5':'4';$('scale').value=id=='crawl'?'12':'0.6';view(j)}
+}
+$('events').add(new Option('跳到记录事件',''));
+E.forEach(e=>{if(ticks.has(e.tick))$('events').add(new Option(e.time_s.toFixed(2)+' s　'+e.reason,ticks.get(e.tick)))});
+$('events').onchange=e=>{if(e.target.value!=='')view(+e.target.value);e.target.value=''};
+$('prev').onclick=()=>select(i-1);$('next').onclick=()=>select(i+1);$('seek').oninput=e=>select(+e.target.value);
+$('chart').onclick=e=>{let target=S[l][0]+(S[h][0]-S[l][0])*(e.offsetX-44)/(e.target.clientWidth-56),j=l;for(let k=l;k<=h;k++)if(Math.abs(S[k][0]-target)<Math.abs(S[j][0]-target))j=k;select(j)};
+$('hist').onclick=e=>{sel=(Math.max(0,Math.min(71,Math.floor(72*(e.offsetX-12)/(e.target.clientWidth-23))))+36)%72;show(i)};
+$('jump').onclick=()=>{let metric=$('metric').value,fn={missing:f=>f[1][sel]==null,longest:f=>-f[3][sel]===H[sel].longest,near:f=>f[4].some(a=>a[0]==deg(sel)),suspect:f=>f[4].some(a=>a[0]==deg(sel)&&a[2]),far10:f=>f[1][sel]>=10}[metric];
+ let hits=[...first].filter(([id])=>F[id]&&fn(F[id])).map(a=>a[1]);if(hits.length)view(hits.find(j=>j>i)??hits[0])};
+for(let id of ['axis','scale','metric','hold'])$(id).onchange=()=>show(i);
+document.onkeydown=e=>{if(e.target.tagName!='SELECT'&&['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select(i+(e.key=='ArrowLeft'?-1:1))}};
+window.onresize=()=>show(i);view(sets.crawl[0]??0,!sets.crawl.length)
+</script></html>

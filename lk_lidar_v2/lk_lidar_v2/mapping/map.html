@@ -1,0 +1,85 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>巡逻地图 · MentorPi M1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1823;color:#e8f1f5;font:14px system-ui,"Microsoft YaHei";font-variant-numeric:tabular-nums}
+main{max-width:1440px;margin:auto;padding:22px}header,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:18px}
+h1{font-size:24px;margin:0}small,#note{color:#9fb8c9}small{letter-spacing:2px}#mode{margin-left:auto;color:#81ebbd}
+section{display:grid;grid-template-columns:1fr 255px;background:#162735;border-radius:16px;overflow:hidden}
+canvas{width:100%;height:65vh;display:block;cursor:grab;touch-action:none;background:#405465}aside{padding:22px}
+b{display:block;font-size:33px;color:#72eab4;margin:6px 0}p{line-height:1.9}hr{border:0;border-top:1px solid #324858;margin:18px 0}
+i{display:inline-block;width:11px;height:11px;margin-right:9px;border-radius:3px}
+button,select{background:#253d50;color:white;padding:9px 13px;border:none;border-radius:8px;cursor:pointer}button:hover{background:#366078}#play{background:#76ebbd;color:#10352d;font-weight:bold}
+footer,nav{margin-top:14px}input{flex:1;accent-color:#76ebbd}#note{margin-top:12px}
+@media(max-width:760px){section{display:block}canvas{height:48vh}aside{padding:12px}main{padding:12px}}
+</style>
+<main><header><small>MENTORPI / M1</small><h1>教室巡逻地图</h1><span id="mode"></span></header>
+<section><canvas id="map"></canvas><aside>已知空闲区自主足迹覆盖率<b id="pct">—</b><div id="area"></div><hr>
+<p><i style="background:#37d89d"></i>自主已巡逻<br><i style="background:#efeee1"></i>已探明 · 未巡逻<br><i style="background:#0b1219"></i>障碍回波<br><i style="background:#405465"></i>未知区域<br><i style="background:#4ea6ff"></i>手动轨迹 · 虚线<br><i style="background:#ff9944"></i>当前车头方向</p><hr><div id="info"></div></aside></section>
+<footer id="controls"><button id="play">播放</button><input aria-label="回放进度" id="bar" type="range" min="0" value="0"><span id="clock"></span><select id="speed"><option>1</option><option selected>4</option><option>10</option></select> 倍速</footer>
+<nav><button id="fit">全图</button><button id="follow">跟随小车</button><button id="trail">显示 / 隐藏轨迹</button><button id="png">保存图片</button><button id="json">导出统计</button></nav><div id="note"></div></main>
+<script>
+const data=/*DATA*/null, $=id=>document.getElementById(id), c=$('map'),ctx=c.getContext('2d'),bar=$('bar')
+let g,frame,points=[],cells,idx=-1,scale=1,cx,cy,track=true,follow=false,running=false,drag,source
+function fit(){
+ let l=g.w,r=0,b=g.h,t=0
+ for(let k=0;k<cells.length;k++)if(cells[k]){
+  let u=k%g.w,v=Math.floor(k/g.w)
+  l=Math.min(l,u);r=Math.max(r,u);b=Math.min(b,v);t=Math.max(t,v)
+ }
+ scale=Math.min(c.clientWidth/Math.max(80,r-l),c.clientHeight/Math.max(80,t-b))*.88
+ cx=(l+r)/2;cy=(t+b)/2;follow=false;draw()
+}
+function draw(){
+ if(!frame)return
+ let w=c.width=c.clientWidth,h=c.height=c.clientHeight,p=points.at(-1)
+ if(follow&&p){cx=p[0];cy=p[1]}
+ ctx.fillStyle='#405465';ctx.fillRect(0,0,w,h)
+ ctx.save();ctx.translate(w/2,h/2);ctx.scale(scale,-scale);ctx.translate(-cx,-cy)
+ ctx.strokeStyle='#536777';ctx.lineWidth=.5/scale
+ for(let i=0;i<Math.max(g.w,g.h);i+=1/g.r){ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i,g.h);ctx.moveTo(0,i);ctx.lineTo(g.w,i);ctx.stroke()}
+ function square(k){ctx.fillRect(k%g.w,Math.floor(k/g.w),1+.25/scale,1+.25/scale)}
+ for(let v of [2,1]){ctx.fillStyle=v===2?'#efeee1':'#0b1219';for(let k=0;k<cells.length;k++)if(cells[k]===v)square(k)}
+ ctx.fillStyle='#37d89d';frame.green.forEach(square)
+ if(track&&p){
+ for(let j=1;j<points.length;j++){let q=points[j],a=points[j-1];if(!q[4]||!['manual','auto'].includes(q[3]))continue
+ ctx.strokeStyle=q[3]==='auto'?'#008761':'#3498ff';ctx.lineWidth=2/scale
+ ctx.setLineDash(q[3]==='manual'?[4/scale,2/scale]:[]);ctx.lineDashOffset=j*2/scale;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(q[0],q[1]);ctx.stroke()}
+ ctx.setLineDash([]);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(points[0][0],points[0][1],5/scale,0,7);ctx.fill()}
+ if(p){ctx.translate(p[0],p[1]);ctx.rotate(p[2]);ctx.scale(1/scale,1/scale);ctx.fillStyle='#ff9944';ctx.strokeStyle='#142430';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(14,0);ctx.lineTo(-9,9);ctx.lineTo(-5,0);ctx.lineTo(-9,-9);ctx.closePath();ctx.fill();ctx.stroke()}
+ ctx.restore();ctx.fillStyle='#122433';ctx.fillRect(12,h-49,125,40);ctx.fillStyle='white'
+ let m=10**Math.floor(Math.log10(100*g.r/scale));ctx.fillText(m.toPrecision(1)+' m',22,h-30);ctx.fillRect(22,h-22,m*scale/g.r,2)
+ $('pct').textContent=frame.percent==null?'暂无数据':frame.percent.toFixed(2)+'%'
+ $('area').textContent='已巡 '+frame.visited_m2.toFixed(2)+' ㎡ · 未巡 '+frame.remaining_m2.toFixed(2)+' ㎡'
+ $('mode').textContent=({manual:'手动',auto:'自主巡逻',idle:'待命',fault:'故障',estop:'急停'})[p?.[3]]||'等待定位'
+ $('info').textContent=source+' · 足迹半径 '+g.radius+' m · '+(frame.warning||'滚轮缩放，拖动平移')
+}
+function seek(n){
+ if(n<=idx){idx=-1;cells.fill(0);points=[]}
+ while(idx<n){frame=data.frames[++idx];for(let d of frame.diff)cells[d>>2]=d%4;points.push(...frame.path)}
+ bar.value=n;$('clock').textContent=frame.t.toFixed(1)+' / '+data.frames.at(-1).t.toFixed(1)+' 秒';draw()
+}
+function toggle(on){running=on;$('play').textContent=on?'暂停':'播放'}
+if(data){
+ g=data.grid;g.radius=data.radius;source='72 格近似投影 · 里程计回放'
+ $('note').textContent='离线预览 · 半径暂估，未知和障碍不参与统计。回波稀疏，比例仅用于验证算法，不代表全教室完成度。'
+ cells=new Uint8Array(g.w*g.h);bar.max=data.frames.length-1;seek(+bar.max);fit()
+ bar.oninput=()=>{toggle(false);seek(+bar.value)}
+ $('play').onclick=()=>{if(idx==bar.max)seek(0);toggle(!running)}
+ function step(){if(running){if(idx<bar.max)seek(idx+1);else toggle(false)}setTimeout(step,500/+$('speed').value)}step()
+}else{
+ $('controls').style.display='none';$('note').textContent='等待地图和定位'
+ async function poll(){try{let d=await(await fetch('/snapshot',{cache:'no-store'})).json()
+ if(d){let first=!g;g=d.grid;source=d.kind;frame=d.frame;points=frame.path;cells=frame.cells
+ $('note').textContent=d.note+' · '+new Date().toLocaleTimeString();if(first)fit();else draw()}}
+ catch{$('note').textContent='连接中断 · 保留最后画面'}setTimeout(poll,1000)}poll()
+}
+$('fit').onclick=()=>g&&fit();$('follow').onclick=()=>{follow=!follow;scale=Math.max(scale,6);draw()}
+$('trail').onclick=()=>{track=!track;draw()}
+c.onwheel=e=>{e.preventDefault();scale=Math.max(.25,Math.min(35,scale*Math.exp(-e.deltaY*.001)));draw()}
+c.onpointerdown=e=>{drag=[e.clientX,e.clientY];c.setPointerCapture(e.pointerId);follow=false}
+c.onpointermove=e=>{if(drag){cx-=(e.clientX-drag[0])/scale;cy+=(e.clientY-drag[1])/scale;drag=[e.clientX,e.clientY];draw()}}
+c.onlostpointercapture=()=>drag=null;window.onresize=draw
+function save(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click()}
+$('png').onclick=()=>save(c.toDataURL(),'map.png')
+$('json').onclick=()=>{if(frame){let {green,path,cells,diff,...stats}=frame;save('data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({source,grid:g,...stats})),'metrics.json')}}
+</script></html>

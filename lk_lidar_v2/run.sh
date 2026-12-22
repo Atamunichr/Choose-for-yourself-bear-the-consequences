@@ -9,6 +9,7 @@ fail() { printf '错误：%s\n' "$*" >&2; exit 2; }
 usage() {
     cat <<'EOF'
 bash run.sh check | probe | build | start | listen | record PATH
+bash run.sh preflight | monitor
 LK_REPLAY_DOMAIN=67 bash run.sh replay PATH
 LK_REPLAY_DOMAIN=67 bash run.sh listen-replay
 参数、工作区和回放限制见 DEPLOY.md。请在 MentorPi 容器的 Bash 中使用 LF 换行。
@@ -17,7 +18,7 @@ EOF
 action=${1:-help}
 case "$action" in
     help|-h|--help) usage; exit 0 ;;
-    check|probe|build|start|listen|listen-replay) [[ $# == 1 ]] || fail '此命令不接受路径。' ;;
+    check|probe|preflight|monitor|build|start|listen|listen-replay) [[ $# == 1 ]] || fail '此命令不接受路径。' ;;
     record|replay)
         [[ $# == 2 && -n $2 && $2 != *$'\n'* && $2 != *$'\r'* ]] || fail '请提供一个有效的包目录路径。'
         bag=$2
@@ -60,6 +61,9 @@ if [[ $action == replay || $action == listen-replay ]]; then
 fi
 
 case "$action" in
+    preflight|monitor)
+        cd -- "$src"
+        exec python3 -B -m lk_lidar_v2.inspect_ros "$action" --scan "$scan" --sectors "$sectors" ;;
     probe)
         ros2 node list
         ros2 topic list -t
