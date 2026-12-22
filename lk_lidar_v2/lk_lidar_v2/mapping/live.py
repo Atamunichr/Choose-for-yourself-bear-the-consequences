@@ -167,7 +167,11 @@ def server(read, host='127.0.0.1', port=8765):
             if path not in ('/', '/snapshot'):
                 self.send_error(404)
                 return
-            body = html if path == '/' else read()
+            try:
+                body = html if path == '/' else read()
+            except TimeoutError:
+                self.send_error(503, 'Map updates paused')
+                return
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8' if path == '/' else 'application/json')
             self.send_header('Content-Length', str(len(body)))
@@ -181,16 +185,14 @@ def server(read, host='127.0.0.1', port=8765):
     return ThreadingHTTPServer((host, port), Handler)
 
 
-def main():
-    import rclpy
+def attach(node):
+    """Use the same subscriptions and map timing for HTTP and SSH sessions."""
     from rclpy.qos import QoSProfile, DurabilityPolicy
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from nav_msgs.msg import OccupancyGrid
     from std_msgs.msg import String
     from sensor_msgs.msg import Range
 
-    rclpy.init()
-    node = rclpy.create_node('lk_map_view')
     sim = bool(node.get_parameter('use_sim_time').value)
     radius = float(node.declare_parameter('radius', .1).value)
     view = LiveMap(radius, sim=sim)
@@ -213,7 +215,15 @@ def main():
         from rclpy.qos import qos_profile_sensor_data
         node.create_subscription(Range, topic, distance, qos_profile_sensor_data)
     node.create_timer(.1, lambda: view.refresh(node.get_clock().now().nanoseconds / 1e9))
+    return view
 
+
+def main():
+    import rclpy
+
+    rclpy.init()
+    node = rclpy.create_node('lk_map_view')
+    view = attach(node)
     host = str(node.declare_parameter('web_host', '127.0.0.1').value)
     port = int(node.declare_parameter('web_port', 8765).value)
     if not 1 <= port <= 65535:

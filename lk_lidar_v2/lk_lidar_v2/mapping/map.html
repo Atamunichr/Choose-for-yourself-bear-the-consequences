@@ -68,7 +68,11 @@ if(data){
  function step(){if(running){if(idx<bar.max)seek(idx+1);else toggle(false)}setTimeout(step,500/+$('speed').value)}step()
 }else{
  $('controls').style.display='none';$('note').textContent='等待地图和定位'
- async function poll(){try{let d=await(await fetch('/snapshot',{cache:'no-store'})).json()
+ const waitingSince=Date.now()
+ async function poll(){try{let response=await fetch('/snapshot',{cache:'no-store'})
+ if(!response.ok)throw Error('map offline')
+ let d=await response.json()
+ if(!d)$('note').textContent=Date.now()-waitingSince>15000?'尚未收到地图 · 请检查雷达、TF 和启动窗口日志':'等待地图和定位'
  if(d){let first=!g;g=d.grid;source=d.kind;frame=d.frame;points=frame.path;cells=frame.cells
  $('note').textContent=d.kind+' · '+d.note+' · 刷新 '+new Date((d.wall_time||Date.now()/1000)*1000).toLocaleTimeString()+'（1秒自动刷新）';if(first)fit();else draw()}}
  catch{$('note').textContent='连接中断 · 保留最后画面'}setTimeout(poll,1000)}poll()
