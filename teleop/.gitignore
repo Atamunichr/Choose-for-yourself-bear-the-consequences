@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+
+/maps/
+/.checks/
+*.posegraph
+*.data
+*.db3
+*.mcap

@@ -158,6 +158,9 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "error": "teleop.html 不存在"})
                 return
             self._send(200, body, "text/html; charset=utf-8")
+        elif path in ("/motion.js", "/control.js", "/panel.css", "/atlas.js"):
+            mime = "text/css" if path.endswith(".css") else "text/javascript"
+            self._send(200, self.html_path.with_name(path[1:]).read_bytes(), mime+"; charset=utf-8")
         elif path == "/api/status":
             vx, vy, wz, max_linear, max_angular = self.state.snapshot()
             self._json(200, {

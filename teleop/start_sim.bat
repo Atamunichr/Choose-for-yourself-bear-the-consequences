@@ -1,5 +1,9 @@
 @echo off
 setlocal
+if exist "D:\Anaconda3\envs\lk\python.exe" (
+    set "PY=D:\Anaconda3\envs\lk\python.exe"
+    goto run
+)
 cd /d "%~dp0"
 
 rem Prefer a working python on PATH; this PC has only the Store stub, so fall back to DSH bundled Python.

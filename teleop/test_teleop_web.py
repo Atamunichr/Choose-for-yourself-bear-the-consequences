@@ -130,16 +130,13 @@ class HttpApiTests(unittest.TestCase):
             self.assertIn("pad-right", body)
             self.assertIn("急停 STOP", body)
             self.assertIn("left-mix", body)
-            self.assertIn("allow-both", body)
-            self.assertIn("max-linear", body)
-            self.assertIn("max-angular", body)
-            self.assertIn("var inputMode = 'gamepad'", body)
-            self.assertIn("线速度 0.000 m/s · 转向 0.000 rad/s", body)
-            self.assertIn('<details class="card keys">', body)
-            self.assertIn("updateGamepadVisual", body)
-            self.assertIn("ABXY 急停", body)
-            self.assertIn("LB/LT/RB/RT", body)
-            self.assertIn("body.sim-on .app", body)
+            self.assertIn('data-mode="mix"', body)
+            self.assertIn('data-key="ArrowDown"', body)
+            self.assertIn('id="map"', body)
+            self.assertNotIn('createStick', body)
+            for asset in ('motion.js', 'control.js','atlas.js','panel.css'):
+                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/{asset}") as file:
+                    self.assertEqual(file.status,200)
 
     def test_sim_page(self):
         with urllib.request.urlopen("http://127.0.0.1:%d/sim" % self.port, timeout=3) as res:
