@@ -209,6 +209,11 @@
     body.sim-on .dir { font-size: 9px; }
     body.sim-on footer { grid-area: footer; margin-top: 0; }
   }
+#drivepanel:not([hidden]){display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;color:#9fc6dd}
+#take{border:0;border-radius:9px;background:#58e0c1;color:#071c22;padding:10px 16px;font-weight:bold;cursor:pointer}
+#take:disabled{opacity:.55;cursor:default}
+#take.active{background:#ffd78c}
+header{flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -217,6 +222,10 @@
     <div>
       <div class="eyebrow">MENTORPI · MECANUM TELEOP</div>
       <h1>手动遥控</h1>
+    </div>
+    <div id="drivepanel" hidden>
+      <span id="telemetry"></span>
+      <button type="button" id="take" disabled>接管实车</button>
     </div>
     <div id="conn" class="conn" aria-live="polite"><span class="dot"></span><span id="conn-text">连接中…</span></div>
   </header>
@@ -683,6 +692,7 @@
   }
 
   function setInputMode(mode) {
+    if (owner || arming) sendStopBeacon();
     inputMode = mode === 'gamepad' ? 'gamepad' : 'sticks';
     resetInputs();
     prevGamepadButtons = {};
@@ -724,7 +734,14 @@
     rightStick.reset();
   }
 
-  function sendStopBeacon() {
+  function sendStopBeacon(force) {
+    if (SIM || (!owner && !force && !arming)) return;
+    generation++;
+    owner = null;
+    arming = false;
+    take.disabled = true;
+    take.textContent = '接管实车';
+    take.classList.remove('active');
     try {
       if (navigator.sendBeacon) navigator.sendBeacon('/api/stop');
     } catch (err) {}
@@ -737,7 +754,7 @@
     estopEl.classList.add('latched');
     estopEl.textContent = '急停已锁定';
     resumeEl.hidden = false;
-    sendStopBeacon();
+    sendStopBeacon(true);
   }
 
   estopEl.addEventListener('click', latchEstop);
@@ -748,8 +765,8 @@
     var code = e.code || '';
     var tag = e.target && e.target.tagName;
     var editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-    // 滑块的左右键、复选框的空格留给控件自己。
-    if (editing && (code === 'Space' || code.indexOf('Arrow') === 0)) return;
+    // 空格始终急停，方向键保留给滑块。
+    if (editing && code.indexOf('Arrow') === 0) return;
 
     if (code === 'Space') {
       e.preventDefault();
@@ -799,7 +816,7 @@
   modeSticksEl.addEventListener('click', function () { setInputMode('sticks'); });
   modeGamepadEl.addEventListener('click', function () { setInputMode('gamepad'); });
   window.addEventListener('gamepadconnected', function () { lastPadInfo = ''; refreshGamepadUi(); });
-  window.addEventListener('gamepaddisconnected', function () { lastPadInfo = ''; refreshGamepadUi(); });
+  window.addEventListener('gamepaddisconnected', function () { if(inputMode==='gamepad')sendStopBeacon(); lastPadInfo = ''; refreshGamepadUi(); });
   setInputMode('gamepad');  // 默认手柄模式
 
   // ---------- 离线仿真（浏览器本地，不发送给真车） ----------
@@ -944,13 +961,72 @@
     document.getElementById('sim-reset').addEventListener('click', simReset);
   }
 
-  var inFlight = false;
+  var inFlight = false, owner = null, seq = 0, generation = 0, arming = false;
+  var take = document.getElementById('take');
+  var telemetry = document.getElementById('telemetry');
+  async function api(path, body) {
+    var ctl = new AbortController();
+    var timer = setTimeout(()=>ctl.abort(), 400);
+    try {
+      var res = await fetch('/api/'+path, {cache:'no-store',signal:ctl.signal,
+        method:body?'POST':'GET', headers:body?{'Content-Type':'application/json'}:{},
+        body:body?JSON.stringify(body):undefined});
+      var result = await res.json();
+      if (!res.ok) throw new Error(result.error);
+      return result;
+    } finally { clearTimeout(timer); }
+  }
+  async function poll() {
+    try {
+      var gen = generation, s = await api('status');
+      if (gen !== generation) return;
+      setConnected(true);
+      if (!s.live) {connText.textContent='本机预览 · 不连接底盘'; return;}
+      if (!window.readyInput) {
+        window.readyInput=true;
+        if (!getGamepad()) setInputMode('sticks');
+      }
+      document.getElementById('drivepanel').hidden=false;
+      MAX_LINEAR_LIMIT=.2;MAX_ANGULAR_LIMIT=.5;
+      maxLinearEl.max='.20';maxAngularEl.max='.50';
+      document.querySelectorAll('.setting-help')[0].textContent='实车上限 0.20 m/s · 无自动避障';
+      document.querySelectorAll('.setting-help')[1].textContent='实车上限 0.50 rad/s';
+      applySettings();
+      if (owner && (!s.armed || s.problem)) {resetInputs();sendStopBeacon();}
+      telemetry.textContent='电池原值 '+(s.battery??'—')+' · 超声原值 '+(s.sonar_raw??'—');
+      connText.textContent=s.problem || (owner?'已接管 · 手动':s.armed?'其他页面已接管':'底盘在线 · 只读');
+      take.disabled=!!s.problem || arming || (!owner && (s.armed || estopLatched));
+    } catch(e) {setConnected(false);resetInputs();sendStopBeacon();take.disabled=true;}
+    finally {setTimeout(poll,650);}
+  }
+  take.onclick=async function(){
+    if(owner){resetInputs();sendStopBeacon();return;}
+    if(arming||estopLatched||!document.hasFocus())return;
+    var cmd=resolveCommand();
+    if(inputMode==='gamepad'&&!getGamepad()){telemetry.textContent='请先选择虚拟摇杆 + 键盘，或连接手柄';return;}
+    if(cmd.vx||cmd.vy||cmd.wz){telemetry.textContent='请先松开按键并让摇杆回中';return;}
+    var current=++generation;
+    arming=true;take.disabled=true;
+    try{
+      var reply=await api('arm',{});
+      if(current!==generation || !document.hasFocus() || estopLatched){sendStopBeacon(true);return;}
+      var next=resolveCommand();
+      if(next.vx||next.vy||next.wz){sendStopBeacon(true);return;}
+      owner=reply.owner;seq=0;resetInputs();generation++;
+      take.disabled=false;take.textContent='退出接管';take.classList.add('active');
+      connText.textContent='已接管 · 手动';
+    }catch(e){connText.textContent=e.message;}
+    finally{arming=false;}
+  };
+  if(!SIM)poll();
 
   function tick() {
     var gp = getGamepad();
     processGamepadButtons(gp);
     updateGamepadVisual(gp);
     var cmd = resolveCommand();
+    if (!SIM && owner && inputMode==="gamepad" && !gp) sendStopBeacon();
+    if (!SIM && !owner && document.getElementById('drivepanel').hidden===false) cmd=stopCommand(estopLatched?'急停已锁定':'未接管 · 不发速度，实车无自动避障');
     updateReadout(cmd);
     refreshGamepadUi();
 
@@ -964,22 +1040,13 @@
       return;
     }
 
-    if (inFlight) return;
-    inFlight = true;
-
-    fetch('/api/cmd', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vx: cmd.vx, vy: cmd.vy, wz: cmd.wz, max_linear: MAX_LINEAR, max_angular: MAX_ANGULAR }),
-      cache: 'no-store'
-    }).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      setConnected(true);
-    }).catch(function (err) {
-      setConnected(false);
-    }).then(function () {
-      inFlight = false;
-    });
+    if (!owner || inFlight) return;
+    if (!document.hasFocus() || document.hidden) {resetInputs();sendStopBeacon();return;}
+    inFlight=true;
+    var sent=owner;
+    api('cmd',{owner:sent,seq:++seq,vx:cmd.vx,vy:cmd.vy,wz:cmd.wz,max_linear:MAX_LINEAR,max_angular:MAX_ANGULAR})
+      .catch(function(){if(owner===sent){resetInputs();sendStopBeacon();setConnected(false);}})
+      .finally(function(){inFlight=false;});
   }
 
   window.setInterval(tick, TICK_MS);
