@@ -1,5 +1,9 @@
 """One-click patrol map. Only the Windows PC serves HTTP, on loopback."""
+import argparse
 import base64
+import hashlib
+import math
+import queue
 import json
 import shlex
 import shutil
@@ -11,6 +15,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
+from .archive import Library, Recorder, last_pose
 from .live import server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,12 +37,31 @@ with tempfile.TemporaryDirectory(prefix='lk_patrol_map_') as folder:
         p.parent.mkdir(exist_ok=True,parents=True)
         p.write_text(files[name],encoding='utf8')
     from lk_lidar_v2.mapping.vehicle import main
-    main()
+    main(files.get('restore'))
 """ % (FILES,)
 
 
-def package():
-    return json.dumps({name: (ROOT / name).read_text('utf8') for name in FILES}).encode() + b'\n'
+def package(restore=None):
+    data = {name: (ROOT / name).read_text('utf8') for name in FILES}
+    if restore:
+        data['restore'] = restore
+    return json.dumps(data).encode() + b'\n'
+
+
+def restore_input(library):
+    key = int(input('请输入地图库中标为「可续建」的版本编号，其他输入退出 > '))
+    files = library.graph(key)
+    x, y, angle = last_pose(library.get(key))
+    print(f'上次结束位置仅供参考：{x:.3f}, {y:.3f}, {math.degrees(angle):.2f}')
+    pos = input('确认同一场地、小车停稳。填写当前 X、Y（米）和朝向（度），逗号分隔 > ')
+    x, y, angle = map(float, pos.replace('，', ',').split(','))
+    if not all(map(math.isfinite, (x, y, angle))):
+        raise ValueError('无效坐标')
+    if input('将连接小车并另开场次，不沿用旧覆盖率。输入 YES 确认 > ').strip() != 'YES':
+        raise ValueError('已取消续建')
+    restore = {ext: base64.b64encode(zlib.compress(raw, 2)).decode() for ext, raw in files.items()}
+    restore['pose'] = [x, y, math.radians(angle)]
+    return key, restore
 
 
 def command(ssh):
@@ -54,6 +78,41 @@ class Feed:
         self.ready = threading.Event()
         self.finished = threading.Event()
         self.last = None
+        self.recorder = None
+        self.key = None
+        self.parts = {}
+        self.verified = set()
+
+    def graph_line(self, line):
+        tag, key, *fields = line.split()
+        key = int(key)
+        if not self.recorder or key != self.recorder.pending:
+            return
+        if key != self.key:
+            self.parts = {}
+            self.verified = set()
+            self.key = key
+        try:
+            if tag == b'LK_DONE' and self.verified == {'posegraph', 'data'}:
+                self.recorder.finish(key, self.parts)
+            elif tag in (b'LK_PART', b'LK_SUM'):
+                ext = fields[0].decode()
+                if ext not in ('posegraph', 'data') or ext in self.verified:
+                    raise ValueError('文件次序错误')
+                target = self.parts.setdefault(ext, bytearray())
+                if tag == b'LK_PART':
+                    target.extend(zlib.decompress(base64.b64decode(fields[1], validate=True)))
+                elif hashlib.sha256(target).hexdigest() == fields[1].decode():
+                    self.verified.add(ext)
+                else:
+                    raise ValueError('续建文件校验失败')
+                return
+            else:
+                self.recorder.finish(key, None)
+        except Exception as exc:
+            self.recorder.finish(key, None, str(exc))
+        self.parts = {}
+
 
     def receive(self, pipe):
         try:
@@ -62,10 +121,15 @@ class Feed:
                     self.ready.set()
                 elif line.startswith(b'LK_MAP '):
                     body = zlib.decompress(base64.b64decode(line[7:].strip(), validate=True))
-                    if not isinstance(json.loads(body)['frame'], dict):
+                    data = json.loads(body)
+                    if not isinstance(data['frame'], dict):
                         raise ValueError('无效地图')
                     self.body = body
                     self.last = time.monotonic()
+                    if self.recorder:
+                        self.recorder.observe(data)
+                elif line.startswith((b'LK_PART ', b'LK_SUM ', b'LK_DONE ', b'LK_FAIL ')):
+                    self.graph_line(line)
                 else:
                     print(line.decode('utf8', 'replace').strip())
         finally:
@@ -81,8 +145,16 @@ def upload(proc, feed, payload):
     try:
         proc.stdin.write(payload)
         proc.stdin.flush()
-        while not feed.finished.wait(2):
-            proc.stdin.write(b'.')
+        while not feed.finished.wait(.5):
+            msg = b'.\n'
+            if feed.recorder:
+                try:
+                    key, segment = feed.recorder.requests.get_nowait()
+                    if key == feed.recorder.pending:
+                        msg = f'G {key} {segment}\n'.encode()
+                except queue.Empty:
+                    pass
+            proc.stdin.write(msg)
             proc.stdin.flush()
     except (OSError, ValueError):
         feed.finished.set()
@@ -123,14 +195,31 @@ def session(proc, feed, payload, url):
         proc.stdout.close()
 
 
-def main():
+def history(root):
+    archive = Recorder(Library(root), offline=True)
+    http = server(lambda: b'null', '127.0.0.1', 8766, archive)
+    try:
+        print('离线巡逻地图库 http://127.0.0.1:8766/  按 Ctrl+C 关闭')
+        webbrowser.open('http://127.0.0.1:8766/')
+        http.serve_forever()
+    finally:
+        http.server_close()
+
+
+def main(history_only=False, resume=False):
+    root = ROOT / 'maps'
+    if history_only:
+        return history(root)
     ssh = shutil.which('ssh')
     if not ssh:
         raise RuntimeError('需要安装 OpenSSH 客户端')
-    payload = package()
+    lib = Library(root)
+    parent, restore = restore_input(lib) if resume else (None, None)
+    payload = package(restore)
     feed = Feed()
+    feed.recorder = Recorder(lib, parent=parent)
     try:
-        http = server(feed.snapshot, '127.0.0.1', 8765)
+        http = server(feed.snapshot, '127.0.0.1', 8765, feed.recorder)
     except OSError as exc:
         raise RuntimeError('本机 8765 端口不可用，请检查是否已经开启巡逻地图') from exc
     threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -142,13 +231,19 @@ def main():
     finally:
         http.shutdown()
         http.server_close()
+        feed.recorder.close()
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--history', action='store_true')
+    modes.add_argument('--resume', action='store_true')
+    args = parser.parse_args()
     try:
-        main()
+        main(args.history, args.resume)
     except KeyboardInterrupt:
         print('已关闭巡逻地图。')
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, ValueError, EOFError, subprocess.SubprocessError) as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

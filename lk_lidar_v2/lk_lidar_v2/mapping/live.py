@@ -85,6 +85,7 @@ class LiveMap:
         self.points = deque(maxlen=20000)
         self.current = None
         self.reset = False
+        self.segment = 0
         self.sonar = None
         self.last = None
         self.body = b'null'
@@ -138,6 +139,7 @@ class LiveMap:
                         or len(self.points) == self.points.maxlen):
                     self.points.clear()
                     self.reset = True
+                    self.segment += 1
             self.points.append((*q, *mode_at(self.states, q[0])))
         if self.current is None or (self.last is not None and now-self.last < 1):
             return False
@@ -152,18 +154,64 @@ class LiveMap:
         if self.sonar and time.monotonic()-self.sonar[0] < .5:
             warn += f' 前方超声 {self.sonar[1]:.2f} m'
         result = snapshot(g, cells, self.points, self.radius, warn, self.reset)
-        result.update(kind=self.kind, note='只读 · 请核对足迹半径 · 数据时间 %.1f s' % now,
+        result.update(segment=self.segment, kind=self.kind, note='只读 · 请核对足迹半径 · 数据时间 %.1f s' % now,
                       wall_time=time.time())
         self.body = json.dumps(result, allow_nan=False).encode()
         return True
 
 
-def server(read, host='127.0.0.1', port=8765):
-    html = page().encode()
+def server(read, host='127.0.0.1', port=8765, archive=None):
+    html = page()
+    if archive:
+        from pathlib import Path
+        base = Path(__file__).parent
+        html = html.replace('<!--ARCHIVES-->', (base/'library.html').read_text('utf8'))
+        html = html.replace('/*LIBRARY*/null', "'offline'" if archive.offline else "'live'")
+    html = html.encode()
 
     class Handler(BaseHTTPRequestHandler):
+        def local(self):
+            return self.headers.get('Host') in ('127.0.0.1:%d' % self.server.server_port,
+                                                'localhost:%d' % self.server.server_port)
+
+        def archive_api(self, post):
+            if not archive or not self.local():
+                return self.send_error(403)
+            try:
+                data = None
+                if post:
+                    size = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < size <= 4096:
+                        raise ValueError('请求长度异常')
+                    # Drain the bounded body before returning 403 so Windows can deliver the reply.
+                    raw = self.rfile.read(size)
+                    if (self.headers.get('Origin') != 'http://'+self.headers['Host']
+                            or self.headers.get('X-Patrol') != 'archive'):
+                        return self.send_error(403)
+                    data = json.loads(raw)
+                    if not isinstance(data, dict):
+                        raise ValueError('请求格式无效')
+                body = json.dumps(archive.api(self.path, data), ensure_ascii=False).encode()
+                code = 200
+            except Exception as exc:
+                body = json.dumps(dict(error=str(exc))).encode()
+                code = 409
+            self.send_response(code)
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Type','application/json; charset=utf-8')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            self.archive_api(True)
+
         def do_GET(self):
             path = self.path.split('?', 1)[0]
+            if archive and not self.local():
+                return self.send_error(403)
+            if archive and path in ('/versions', '/version'):
+                return self.archive_api(False)
             if path not in ('/', '/snapshot'):
                 self.send_error(404)
                 return
@@ -173,6 +221,7 @@ def server(read, host='127.0.0.1', port=8765):
                 self.send_error(503, 'Map updates paused')
                 return
             self.send_response(200)
+            self.send_header('X-Frame-Options', 'DENY')
             self.send_header('Content-Type', 'text/html; charset=utf-8' if path == '/' else 'application/json')
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')

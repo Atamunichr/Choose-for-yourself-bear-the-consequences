@@ -6,7 +6,7 @@ setup(
     name=name,
     version="2.0.0",
     packages=[name, name+".mapping"],
-    package_data={name: ["viewer.html", "records_viewer.html"], name+".mapping": ["map.html"]},
+    package_data={name: ["viewer.html", "records_viewer.html"], name+".mapping": ["map.html", "library.html"]},
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + name]),
         ("share/" + name, ["package.xml"]),

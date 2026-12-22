@@ -78,7 +78,8 @@ class MapLauncherTests(unittest.TestCase):
             feed.last -= 6
 
     def test_local_port_conflict_prevents_ssh(self):
-        with (patch.object(desktop.shutil, 'which', return_value='ssh'),
+        with (patch.object(desktop,'Library'),
+              patch.object(desktop.shutil, 'which', return_value='ssh'),
               patch.object(desktop, 'server', side_effect=OSError),
               patch.object(desktop.subprocess, 'Popen') as spawn):
             with self.assertRaisesRegex(RuntimeError, '8765'):
