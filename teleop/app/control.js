@@ -1,5 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
+const PAGE=document.body.dataset.page,ARCHIVES=location.pathname==='/archives';
 const SIM=location.pathname.replace(/\/+$/,'')==='/sim'||location.search==='?sim=1';
 const text=(id,t)=>{if($(id).textContent!==String(t))$(id).textContent=t};
 let toastTimer;
@@ -13,11 +14,13 @@ async function request(url,data,timeout=3000){
   try {
     const opts={signal:ctl.signal,cache:'no-store'};
     if(data)Object.assign(opts,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    const res=await fetch(url,opts),body=await res.json();
+    if(PAGE&&data)opts.headers['X-LK-Page']=PAGE;
+    const res=await fetch(ARCHIVES?'/archives'+url:url,opts),body=await res.json();
     if(!res.ok)throw new Error(body.error||'服务不可用');
     return body;
   } finally {clearTimeout(timer)}
 }
+let linkState='offline';
 let mode='mix', owner=null, generation=0, sequence=0, arming=false, latched=false;
 let gameActive=false,lastPad=null,btnStop=false,btnClear=false,inFlight=false;
 let stationState=null,preview=false,needsNeutral=true;
@@ -31,7 +34,7 @@ function clearKeys(){
 }
 function release(force=false){
   clearKeys();needsNeutral=true;
-  if(!SIM && (owner||arming||force)){
+  if(!SIM && !ARCHIVES && (owner||arming||(force&&stationState?.live))){
     try{navigator.sendBeacon('/api/stop')}catch{}
   }
   owner=null;arming=false;generation++;
@@ -49,9 +52,10 @@ function renderState(){
   const problem=stationState?.problem;
   const label=SIM?'本地仿真':!stationState?'未连接':!live?'离线预览':problem||
     (owner?'已接管 · 手动':stationState.armed?'底盘已占用':'底盘在线 · 只读');
-  text('conn',latched?'急停已锁定':label);
+  text('conn',latched?'急停已锁定':linkState==='connecting'?'正在连接 · 请留意启动窗口':
+    linkState==='closing'?'正在断开…':ARCHIVES?'离线存档':label);
   $('resume').hidden=!latched;$('take').hidden=latched||SIM;
-  $('take').disabled=!live||!!problem||arming||preview||(!owner&&stationState?.armed);
+  $('take').disabled=!live||(PAGE&&linkState!=='online')||!!problem||arming||preview||(!owner&&stationState?.armed);
   text('take',!live?'离线 · 无实车控制':owner?'退出接管':arming?'正在检查…':'接管实车');
 }
 function choose(next){
@@ -65,7 +69,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='Space' && (!$('lib').open||owner)){
     e.preventDefault();if(!e.repeat){held.add('Space');stop()}return;
   }
-  if(!codes.has(e.code)||$('lib').open||mode==='pad'||e.ctrlKey||e.altKey||e.metaKey)return;
+  if(!codes.has(e.code)||$('connectDialog').open||$('lib').open||mode==='pad'||e.ctrlKey||e.altKey||e.metaKey)return;
   e.preventDefault();
   if(!e.repeat&&!blocked.has(e.code)&&!gameActive)held.add(e.code);
 });
@@ -171,3 +175,52 @@ async function tick(){
 }
 function owningUnsafe(){return owner&&(!document.hasFocus()||document.hidden||preview||$('lib').open)}
 setInterval(tick,50);tick();
+
+// The step launcher only queries this PC. Connecting always requires an explicit POST.
+$('home').hidden=!(SIM||ARCHIVES);
+$('home').onclick=()=>location.assign('/');
+$('practice').onclick=()=>location.assign('/sim');
+$('archives').onclick=()=>location.assign('/archives');
+if(PAGE&&!SIM&&!ARCHIVES){
+  const dialog=$('connectDialog'),link=$('link');
+  let shownMessage='',busy=false;
+  function updateLink(info){
+    if(info.page!==PAGE){location.reload();return}
+    linkState=info.state;
+    link.hidden=false;
+    link.disabled=busy||linkState==='closing';
+    text('link',({offline:'连接小车',connecting:'取消连接',online:'断开连接',closing:'正在断开…'})[linkState]);
+    $('practice').hidden=$('archives').hidden=linkState!=='offline';
+    if(linkState!=='offline')dialog.close();
+    if(info.message&&shownMessage!==info.message)toast(info.message);
+    shownMessage=info.message;
+    renderState();
+  }
+  async function change(path,data){
+    if(busy)return;
+    busy=true;link.disabled=true;release();
+    try{updateLink(await request(path,data))}
+    catch(e){toast(e.message)}
+    finally{busy=false;link.disabled=linkState==='closing'}
+  }
+  link.onclick=()=>{
+    if(linkState==='offline'){
+      release();dialog.querySelector('[value=reuse]').checked=true;dialog.showModal();
+    }else{
+      release();
+      if(linkState==='connecting'||confirm('请确认车辆已停稳。结束实车会话并返回离线驾驶台？'))change('/api/disconnect',{});
+    }
+  };
+  $('cancelLink').onclick=()=>dialog.close();
+  $('confirmLink').onclick=()=>{
+    if(!dialog.open||linkState!=='offline')return;
+    const mode=dialog.querySelector('input:checked').value;
+    dialog.close();change('/api/connect',{mode});
+  };
+  async function watch(){
+    try{const info=await request('/api/link');if(!busy)updateLink(info)}
+    catch{link.disabled=true}
+    setTimeout(watch,700);
+  }
+  watch();
+}

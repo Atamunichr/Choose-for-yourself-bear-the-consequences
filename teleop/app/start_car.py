@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from station import Station, HERE, serve
+from station import HERE
 
 FILES = (
     "car_run.py",
@@ -85,17 +85,15 @@ finally:
     ]
 
 
-def main():
-    print("实车模式。仅在独占小车、车轮已架空、现场可断电时启动。")
-    choice = input("输入 1 仅复用已有驱动，2 允许启动缺少的底盘和雷达，其他输入退出 > ").strip()
-    if choice not in ("1", "2"):
+def run(allow, cancel, on_ready):
+    if cancel.is_set():
         return
     ssh = shutil.which("ssh")
     if not ssh:
-        raise SystemExit("请安装 OpenSSH 客户端")
+        raise RuntimeError("请安装 OpenSSH 客户端")
     payload = bundle()
     folder = "/tmp/lk_remote_" + uuid.uuid4().hex
-    cmd = build_command(ssh, "pi@192.168.149.1", folder, choice == "2")
+    cmd = build_command(ssh, "pi@192.168.149.1", folder, allow)
     print("正在建立 SSH 隧道，请在本机终端按提示登录。临时目录", folder)
     p = subprocess.Popen(
         cmd,
@@ -128,20 +126,23 @@ def main():
         p.stdin.write(str(len(payload)).encode() + b"\n" + payload)
         p.stdin.flush()
         threading.Thread(target=pulse, daemon=True).start()
-        while not ready.wait(0.3):
+        deadline = time.monotonic() + 90
+        while not ready.wait(0.2):
+            if cancel.is_set():
+                return
             if done.is_set():
-                raise SystemExit("启动失败，请检查 SSH 登录、端口及车端日志")
-        station = Station(HERE / "maps" / "sessions", live=True)
-        station.disconnected = done
-        serve(station)
+                raise RuntimeError("连接失败，请查看启动窗口的 SSH 和驱动日志")
+            if time.monotonic() > deadline:
+                raise RuntimeError("连接超时，请检查网络和登录提示")
+        on_ready(done)
     finally:
         done.set()
-        p.stdin.close()
         try:
-            p.wait(timeout=40)
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=40 if ready.is_set() else 2)
         except subprocess.TimeoutExpired:
             p.terminate()
-
-
-if __name__ == "__main__":
-    main()
+            p.wait(timeout=5)

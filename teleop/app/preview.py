@@ -17,7 +17,7 @@ def sample(recording):
                 f
                 for f in [
                     Path.cwd() / "records.zip",
-                    Path(__file__).resolve().parents[2] / "records.zip",
+                    Path(__file__).resolve().parents[3] / "records.zip",
                     Path("D:/Learning/嵌入式/records.zip"),
                 ]
                 if f.is_file()
@@ -80,7 +80,7 @@ def sample(recording):
         stream = beams()
         note = "历史行驶记录 · 72 格近似投影 · 全程轨迹"
     else:
-        file = Path(__file__).resolve().parent.parent / "front_far.txt"
+        file = Path(__file__).resolve().parents[2] / "front_far.txt"
         if not file.exists():
             return dict(kind="demo", note="未找到本地样例")
         head, raw = file.read_text("utf8").split("ranges:", 1)

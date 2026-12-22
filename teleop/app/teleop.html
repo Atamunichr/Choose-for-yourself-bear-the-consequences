@@ -6,6 +6,8 @@
 <circle cx="18" cy="18" r="15"/><circle cx="18" cy="18" r="9"/><path d="M18 18 31 5M18 1v5M1 18h5M18 30v5M30 18h5"/><circle cx="18" cy="18" r="3" fill="currentColor"/></svg>
 <strong>MentorPi</strong><span>M1</span></div><div id="conn">等待状态</div>
 <div class="health"><span id="battery">电池 —</span><span id="hz">雷达 —</span><span id="latency">延迟 —</span></div>
+<button id="home" hidden>返回驾驶台</button><button id="practice" hidden>驾驶仿真</button>
+<button id="archives" hidden>实车存档</button><button id="link" class="primary" hidden>连接小车</button>
 <button id="library">地图库</button><button class="danger" id="estop">■　急停 STOP</button></header>
 <main><section id="mapbox">
 <canvas id="map" aria-label="实时雷达地图"></canvas>
@@ -40,5 +42,12 @@
 <dialog id="lib"><div class="row"><h2>地图库</h2><span id="used"></span><button id="close">关闭</button></div>
 <div class="switch" id="tabs"><button class="active" data-tab="manual">★ 手动存档</button><button data-tab="automatic">自动存档</button><button data-tab="all">全部</button></div>
 <input id="search" type="search" placeholder="搜索名称、时间或备注"><div id="compareMsg"></div><div id="entries"></div></dialog>
+<dialog id="connectDialog" aria-labelledby="connectTitle">
+<div class="row"><h2 id="connectTitle">连接小车</h2><button id="cancelLink">取消</button></div>
+<p>仅在你独占小车、车轮架空且能现场断电时连接。队友用车时请保持离线。</p>
+<label><input type="radio" name="drivers" value="reuse" checked> 只复用现有驱动<small>未检测到底盘驱动时保持只读。</small></label>
+<label><input type="radio" name="drivers" value="drivers"> 自动补启驱动<small>按需启动底盘和雷达，可能占用串口。</small></label>
+<p>连接后会启动个人建图，行驶仍需手动接管。若需 SSH 密码，请在启动窗口输入。</p>
+<button class="primary" id="confirmLink">确认独占并连接</button></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="/motion.js"></script><script src="/control.js"></script><script src="/atlas.js"></script></body></html>

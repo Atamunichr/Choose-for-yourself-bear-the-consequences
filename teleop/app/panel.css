@@ -55,3 +55,14 @@ body.wide main{grid-template-columns:1fr}body.wide aside{display:none}body.wide 
 #recover{position:absolute;top:112px;left:16px;background:#182736ed;border-radius:9px;padding:6px}
 #recover button{margin:3px}
 @media(max-height:800px){.stick{width:57px}#settings label{font-size:12px}}
+
+#connectDialog{width:min(440px,94vw);height:auto}
+#connectDialog .row{justify-content:space-between}
+#connectDialog h2{margin:0;font-size:19px}
+#connectDialog p,#connectDialog small{color:var(--muted);line-height:1.6}
+#connectDialog label{display:block;border:1px solid var(--line);padding:12px;border-radius:10px;margin:10px 0;cursor:pointer}
+#connectDialog label:has(:checked){background:#133239;border-color:var(--aqua)}
+#connectDialog small{display:block;margin:4px 0 0 26px}
+#confirmLink{width:100%}
+header{flex-wrap:wrap;gap:8px}
+@media(max-width:1110px){.health{display:none}#conn{margin-right:auto}}

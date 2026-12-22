@@ -1,14 +1,12 @@
 """PC dashboard. The default mode uses local recordings only."""
-import argparse
 import base64
 import gzip
 import http.client
 import json
 import threading
 import time
-import webbrowser
 import zlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from archive import Library, encode, uid
@@ -219,7 +217,6 @@ class API(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def serve(self, post):
-        app = self.server.station
         path = urlsplit(self.path)
         host = self.headers.get("Host", "")
         if host not in (
@@ -238,6 +235,34 @@ class API(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("无效请求")
         p = path.path
+        dashboard = getattr(self.server, "dashboard", None)
+        page = ""
+        if dashboard is None:
+            app = self.server.station
+        elif p == "/archives" or p.startswith("/archives/"):
+            if post:
+                raise ValueError("实车历史页只读")
+            if p == "/archives":
+                dashboard.load_history()
+            app = dashboard.history
+            p = p[len("/archives") :] or "/"
+        else:
+            with dashboard.lock:
+                app = dashboard.current
+                page = dashboard.page
+                if p == "/api/link" and not post:
+                    return self.send(dashboard.info())
+                if post and p != "/api/stop":
+                    if self.headers.get("X-LK-Page") != page:
+                        raise ValueError("场次已改变，请重新打开页面")
+                    if p == "/api/connect":
+                        dashboard.connect(data.get("mode"))
+                        return self.send(dashboard.info())
+                    if p == "/api/disconnect":
+                        dashboard.disconnect()
+                        return self.send(dashboard.info())
+                    if dashboard.state in ("connecting", "closing"):
+                        raise ValueError("正在切换连接状态")
         if p in CONTROL and post == (p != "/api/status"):
             return self.send(app.control(p, data))
         if not post:
@@ -246,9 +271,12 @@ class API(BaseHTTPRequestHandler):
                 typ = {"js": "text/javascript", "html": "text/html", "css": "text/css"}[
                     asset.split(".")[-1]
                 ]
-                return self.send(
-                    (HERE / asset).read_bytes(), typ=typ + "; charset=utf-8"
-                )
+                raw = (HERE / asset).read_bytes()
+                if page and p == "/":
+                    raw = raw.replace(
+                        b"<body>", ('<body data-page="' + page + '">').encode(), 1
+                    )
+                return self.send(raw, typ=typ + "; charset=utf-8")
             if p == "/api/map":
                 return self.send(app.view())
             if p == "/api/versions":
@@ -283,48 +311,3 @@ class API(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.handle_method(True)
-
-
-def serve(station, port=18880, browser=True):
-    http = ThreadingHTTPServer(("127.0.0.1", port), API)
-    http.station = station
-    if station.live:
-        for fn in (station.poll, station.autosave):
-            threading.Thread(target=fn, daemon=True).start()
-    url = "http://127.0.0.1:%d/" % http.server_port
-    print(url, flush=True)
-    if browser:
-        webbrowser.open(url)
-    try:
-        http.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        http.server_close()
-        station.shutdown()
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="本机地图预览，禁用所有车端接口")
-    ap.add_argument("--no-browser", action="store_true")
-    ap.add_argument("--port", type=int, default=18880)
-    ap.add_argument("--recording", type=Path)
-    ap.add_argument("--storage", type=Path, default=HERE / "maps" / "preview")
-    ap.add_argument("--history", action="store_true", help="只查看电脑上已有的实车存档")
-    opt = ap.parse_args()
-    if opt.history:
-        offline = Station(HERE / "maps" / "sessions")
-        items = offline.lib.listing()["items"]
-        offline.frame = offline.lib.get(items[0]["id"]) if items else {}
-        offline.frame.update(
-            kind="history",
-            note="离线查看 · " + ("最近存档 #" + str(items[0]["id"]) if items else "尚无实车存档"),
-        )
-        serve(offline, opt.port, not opt.no_browser)
-        raise SystemExit
-
-    from preview import sample
-
-    serve(
-        Station(opt.storage, demo=sample(opt.recording)), opt.port, not opt.no_browser
-    )
