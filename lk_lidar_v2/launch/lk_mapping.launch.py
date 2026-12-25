@@ -13,8 +13,12 @@ def generate_launch_description():
     clock = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
-        Node(package='lk_lidar_v2', executable='map_view', parameters=[clock]),
-        Node(package='slam_toolbox', executable='async_slam_toolbox_node',
+        DeclareLaunchArgument('web_host', default_value='127.0.0.1'),
+        DeclareLaunchArgument('web_port', default_value='8765'),
+        Node(package='lk_lidar_v2', executable='map_view', output='screen',
+             parameters=[clock, {'web_host': LaunchConfiguration('web_host'),
+                                  'web_port': ParameterValue(LaunchConfiguration('web_port'), value_type=int)}]),
+        Node(package='slam_toolbox', executable='async_slam_toolbox_node', output='screen',
              namespace='lk_map', name='slam_toolbox', parameters=[params,clock],
              remappings=[('pose','/lk_map/pose')])
     ])

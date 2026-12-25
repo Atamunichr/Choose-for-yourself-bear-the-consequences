@@ -1,0 +1,177 @@
+<style>
+[hidden]{display:none!important}
+#rack,#journey,.tools,.entry{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#rack{margin-bottom:13px}#journal,#usage,#message,.desc,#archiveMode{font-size:13px;color:#b4c9d9}
+#archiveMode{color:#79efc6;font-weight:bold}#journal{margin-left:auto}
+#manual,#write,#tabs .picked{background:#79ebbc;color:#0a3026;font-weight:bold}
+#rack button:disabled{opacity:.4;cursor:default}
+#journey{background:#24394b;padding:9px 14px;margin:0 0 14px;border-radius:10px}
+#journey span{color:#ffd084}#timeline{min-width:140px}#toLive{background:#156e59}
+dialog{color:#eff8ff;background:#132637;border:1px solid #355266;border-radius:16px;width:min(900px,94vw);padding:22px;max-height:85vh}
+dialog::backdrop{background:#06131ec7}dialog h2{margin:0;font-size:21px}#naming{width:min(460px,94vw)}
+dialog input{font:inherit;min-width:140px;padding:10px;background:#0e1c2a;border:1px solid #395369;border-radius:8px;color:white}
+#naming input{display:block;width:100%;margin:8px 0 18px}
+#tabs{margin:14px 0}#message{min-height:26px;color:#ffd394}
+.entry{padding:12px 0;border-top:1px solid #2b465c}.entry strong{overflow-wrap:anywhere}.entry .star{color:#ffd580}
+.entry .meta{flex:1;min-width:225px}.entry button{padding:7px 9px}.entry .desc{margin-top:6px;overflow-wrap:anywhere}
+#entries{max-height:47vh;overflow:auto}#entries summary{padding:10px;cursor:pointer;color:#a0e2ce}
+#empty{position:absolute;inset:0 255px 0 0;display:grid;place-content:center;gap:8px;text-align:center;color:#e3f4ff;pointer-events:none}
+#empty b{color:#fff;font-size:22px}section{position:relative}#usage{margin-left:auto}
+@media(max-width:760px){#empty{inset:0 0 auto;height:48vh}#journal{margin-left:0}#usage{width:100%}#entries{max-height:40vh}}
+</style>
+<div id="rack"><span id="archiveMode"></span><button id="manual" disabled>★ 保存地图</button><button id="history">地图库</button><span id="journal" role="status"></span></div>
+<div id="journey" hidden><span id="when"></span><input id="timeline" type="range" min="0" aria-label="同场次时间轴"><button id="toLive">返回实时</button></div>
+<div id="empty" hidden><b>还没有巡逻存档</b>首次建图后，存档会自动出现在这里。</div>
+<dialog id="naming"><form id="saveForm"><h2>手动存档</h2>
+<p class="desc">会自动记录日期、分钟和编号。保存的是当前最新实时地图。</p>
+<label>名称<input maxlength="80" id="name" placeholder="例如 第一次走完教室" autocomplete="off"></label>
+<label>备注<input maxlength="300" id="memo" placeholder="场地、障碍变化或实验条件" autocomplete="off"></label>
+<div class="tools"><button id="write">保存版本</button><button type="button" id="cancel">取消</button></div></form></dialog>
+<dialog id="library"><div class="tools"><h2>巡逻地图库</h2><span id="usage"></span><button id="close">关闭</button></div>
+<div class="tools" id="tabs"><button data-tab="all">全部</button><button data-tab="manual">★ 手动</button><button data-tab="automatic">自动</button>
+<input type="search" id="search" placeholder="搜名称、日期、场次或编号" aria-label="搜索存档"></div>
+<div id="message" role="status"></div><div id="entries"></div>
+<p class="desc">快照可回看和导出。续建请在同一场地打开「从存档续建巡逻地图.cmd」，输入标为可续建的编号。只在组长同意后连接实车。</p></dialog>
+<script>
+(()=>{
+ const offline=libraryMode==='offline',box=$('library'),journal=$('journal')
+ const stage=document.querySelector('section')
+ stage.before($('rack'),$('journey'));stage.append($('empty'))
+ $('manual').hidden=$('toLive').hidden=offline
+ let items=[],same=[],tab='all',pair=null,serial=0,feedback=0,current=null
+ const text=(id,msg)=>{$(id).textContent=msg}
+ function announce(msg){feedback=Date.now();text(box.open?'message':'journal',msg)}
+ async function action(fn){try{await fn()}catch(e){announce(e.message)}}
+ async function api(url,payload){
+  const r=await fetch(url,payload?{method:'POST',headers:{'Content-Type':'application/json','X-Patrol':'archive'},body:JSON.stringify(payload)}:{cache:'no-store'})
+  const result=await r.json()
+  if(!r.ok)throw Error(result.error||'存档不可用')
+  return result
+ }
+ const title=v=>(v.kind==='manual'?'★ ':'')+'#'+v.id+'  '+v.stamp+'  '+(v.name||'手动保存')
+ const fetchMap=v=>api('/version?id='+v.id)
+ const pct=v=>v.percent==null?'—':v.percent.toFixed(2)+'%'
+ function controls(){
+  text('archiveMode',offline?'离线地图库':browsing?'历史预览 · 实时记录继续':'实时巡逻')
+  $('manual').disabled=browsing||!recent
+ }
+ async function refresh(){
+  const result=await api('/versions')
+  items=result.items
+  text('usage',items.length+' 个版本 · '+(result.size/1048576).toFixed(1)+' MB'+(result.free<1073741824?' · 剩余不足 1 GB':''))
+  for(const v of items)v.label=v.state==='full'?'可续建':result.pending===v.id?'正在接收位姿图':'快照'
+  if(Date.now()-feedback>4500){
+   const head=items[0]
+   journal.textContent=result.error||(head?'最近保存  '+head.stamp+'  #'+head.id+' · '+head.label:offline?'等待首次存档':'每分钟自动保存')
+   if(result.free<1073741824)journal.textContent+=' · 磁盘剩余不足 1 GB'
+  }
+  controls()
+ }
+ // Transform the centre of each current green cell into the previous grid.
+ function difference(a,b){
+  const h=a.grid,j=b.grid,prior=new Set(a.frame.green)
+  const ca=Math.cos(h.yaw),sa=Math.sin(h.yaw),cb=Math.cos(j.yaw),sb=Math.sin(j.yaw)
+  return b.frame.green.filter(k=>{
+   const x=(k%j.w+.5)*j.r,y=(Math.floor(k/j.w)+.5)*j.r
+   const dx=j.x+cb*x-sb*y-h.x,dy=j.y+sb*x+cb*y-h.y
+   const u=Math.floor((ca*dx+sa*dy)/h.r),v=Math.floor((-sa*dx+ca*dy)/h.r)
+   return u<0||v<0||u>=h.w||v>=h.h||!prior.has(u+v*h.w)
+  })
+ }
+ async function show(v,base=null){
+  const ticket=++serial
+  const [d,earlier]=await Promise.all([fetchMap(v),base?fetchMap(base):null])
+  if(ticket!==serial)return
+  browsing=true;current=v;box.close();$('empty').hidden=true
+  same=items.filter(x=>x.session===v.session).reverse()
+  $('journey').hidden=false;$('timeline').max=same.length-1
+  $('timeline').value=same.findIndex(x=>x.id===v.id)
+  added=base?difference(earlier,d):null
+  text('when',base?'#'+base.id+' → #'+v.id:title(v))
+  text('note',base?'橙色为新增自主足迹 · 约 '+(added.length*d.grid.r**2).toFixed(2)+' ㎡ · 覆盖率 '+pct(base)+' → '+pct(v):
+   '历史快照 · 场次 '+v.session.slice(0,6)+' · '+v.label+(v.memo?' · '+v.memo:''))
+  d.kind='历史存档';present(d,true);controls()
+ }
+ $('timeline').oninput=e=>action(()=>show(same[+e.target.value]))
+ $('toLive').onclick=()=>{
+  ++serial;browsing=false;current=null;added=null;$('journey').hidden=true
+  if(recent)present(recent,true)
+  else{g=frame=null;points=[];c.width=c.width;text('area','');text('pct','—');text('mode','等待定位');text('info','')}
+  text('note','正在返回实时地图');controls()
+ }
+ function button(el,label,fn){
+  const b=document.createElement('button');b.textContent=label;b.onclick=()=>action(fn);el.append(b)
+ }
+ function row(holder,v){
+  const el=document.createElement('div'),meta=document.createElement('div'),h=document.createElement('strong'),desc=document.createElement('div')
+  el.className='entry';meta.className='meta';desc.className='desc'
+  h.textContent=title(v);if(v.kind==='manual')h.className='star'
+  desc.textContent=[v.label,'场次 '+v.session.slice(0,6)+(v.parent?' · 续自 #'+v.parent:''),'已巡 '+v.visited.toFixed(2)+' ㎡',pct(v),v.memo].filter(Boolean).join(' · ')
+  meta.append(h,desc);el.append(meta);holder.append(el)
+  button(el,'查看',()=>show(v))
+  button(el,'对比',async()=>{
+   if(!pair){pair=v;text('message','已选 #'+v.id+'，再选同场次另一版本。再次点击可取消。');return}
+   if(pair.id===v.id){pair=null;text('message','已取消选择');return}
+   if(pair.session!==v.session)throw Error('不同场次的坐标可能错位，请选择同场次版本')
+   const [a,b]=[pair,v].sort((l,r)=>l.id-r.id);pair=null;await show(b,a)
+  })
+  button(el,'导出',async()=>{
+   const url=URL.createObjectURL(new Blob([JSON.stringify({version:v,map:await fetchMap(v)})],{type:'application/json'}))
+   save(url,'patrol-'+v.id+'.json');setTimeout(()=>URL.revokeObjectURL(url),2000)
+  })
+  button(el,'改名',async()=>{
+   const name=prompt('新的存档名称',v.name);if(!name)return
+   await api('/edit',{id:v.id,name});await refresh();entries()
+  })
+  button(el,'移除',async()=>{
+   if(!confirm('从列表移除 #'+v.id+'？底层存档仍保留，不释放磁盘空间。'))return
+   await api('/edit',{id:v.id,name:null});await refresh();entries()
+   if(current){const left=items.filter(x=>x.session===current.session).reverse()
+    if(!left.some(x=>x.id===current.id)){
+     if(!offline)$('toLive').click()
+     else if(items.length)await show(items[0])
+     else{current=null;$('journey').hidden=true;$('empty').hidden=false;g=frame=null;points=[];c.width=c.width
+      for(const id of ['area','info','mode','note'])text(id,'');text('pct','—')}
+    }
+    else{same=left;$('timeline').max=left.length-1;$('timeline').value=left.findIndex(x=>x.id===current.id)}}
+  })
+ }
+ function entries(){
+  pair=null;text('message','选择两个同场次版本，可对比新增自主足迹。')
+  const holder=$('entries'),groups=new Map(),q=$('search').value.trim().toLowerCase();holder.replaceChildren()
+  for(const b of $('tabs').querySelectorAll('button'))b.classList.toggle('picked',b.dataset.tab===tab)
+  for(const v of items){
+   if(tab!=='all'&&tab!==v.kind||!(title(v)+v.session+v.memo).toLowerCase().includes(q))continue
+   if(tab!=='automatic'){row(holder,v);continue}
+   const id=v.stamp.slice(0,10)+' · 场次 '+v.session.slice(0,6)
+   if(!groups.has(id))groups.set(id,[]);groups.get(id).push(v)
+  }
+  for(const [id,group] of groups){
+   const d=document.createElement('details'),s=document.createElement('summary');s.textContent=id+' · '+group.length+' 份'
+   d.append(s);holder.append(d);group.forEach(v=>row(d,v))
+  }
+  if(!holder.childElementCount)holder.textContent='没有匹配的存档'
+ }
+ $('history').onclick=()=>action(async()=>{await refresh();$('search').value='';entries();box.showModal()})
+ $('close').onclick=()=>box.close();$('search').oninput=entries
+ for(const b of $('tabs').querySelectorAll('button'))b.onclick=()=>{tab=b.dataset.tab;entries()}
+ $('manual').onclick=()=>{$('saveForm').reset();$('naming').showModal()}
+ $('cancel').onclick=()=>$('naming').close()
+ $('saveForm').onsubmit=e=>{
+  e.preventDefault();$('naming').close()
+  action(async()=>{
+   const result=await api('/save',{name:$('name').value,memo:$('memo').value})
+   announce('★ 已保存 #'+result.id+(result.pending?' · 正在接收续建数据':' · 快照'));await refresh()
+  })
+ }
+ controls()
+ action(async()=>{
+  await refresh()
+  if(offline){
+   text('note','离线查看 · 不连接小车')
+   if(items.length)await show(items[0]);else $('empty').hidden=false
+  }
+ })
+ if(!offline)setInterval(()=>{controls();if(!box.open)action(refresh)},3000)
+})()
+</script>

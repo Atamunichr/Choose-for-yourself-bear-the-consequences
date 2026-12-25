@@ -19,6 +19,13 @@ footer,nav{margin-top:14px}input{flex:1;accent-color:#76ebbd}#note{margin-top:12
 <nav><button id="fit">全图</button><button id="follow">跟随小车</button><button id="trail">显示 / 隐藏轨迹</button><button id="png">保存图片</button><button id="json">导出统计</button></nav><div id="note"></div></main>
 <script>
 const data=/*DATA*/null, $=id=>document.getElementById(id), c=$('map'),ctx=c.getContext('2d'),bar=$('bar')
+const libraryMode=/*LIBRARY*/null
+let browsing=libraryMode==='offline',recent=null,added=null
+function present(d,reset=false){
+ const first=!g
+ g=d.grid;source=d.kind;frame=d.frame;points=frame.path;cells=frame.cells
+ if(first||reset)fit();else draw()
+}
 let g,frame,points=[],cells,idx=-1,scale=1,cx,cy,track=true,follow=false,running=false,drag,source
 function fit(){
  let l=g.w,r=0,b=g.h,t=0
@@ -40,6 +47,7 @@ function draw(){
  function square(k){ctx.fillRect(k%g.w,Math.floor(k/g.w),1+.25/scale,1+.25/scale)}
  for(let v of [2,1]){ctx.fillStyle=v===2?'#efeee1':'#0b1219';for(let k=0;k<cells.length;k++)if(cells[k]===v)square(k)}
  ctx.fillStyle='#37d89d';frame.green.forEach(square)
+ if(added){ctx.fillStyle='#ffb547';added.forEach(square)}
  if(track&&p){
  for(let j=1;j<points.length;j++){let q=points[j],a=points[j-1];if(!q[4]||!['manual','auto'].includes(q[3]))continue
  ctx.strokeStyle=q[3]==='auto'?'#008761':'#3498ff';ctx.lineWidth=2/scale
@@ -50,7 +58,7 @@ function draw(){
  let m=10**Math.floor(Math.log10(100*g.r/scale));ctx.fillText(m.toPrecision(1)+' m',22,h-30);ctx.fillRect(22,h-22,m*scale/g.r,2)
  $('pct').textContent=frame.percent==null?'暂无数据':frame.percent.toFixed(2)+'%'
  $('area').textContent='已巡 '+frame.visited_m2.toFixed(2)+' ㎡ · 未巡 '+frame.remaining_m2.toFixed(2)+' ㎡'
- $('mode').textContent=({manual:'手动',auto:'自主巡逻',idle:'待命',fault:'故障',estop:'急停'})[p?.[3]]||'等待定位'
+ $('mode').textContent=(browsing?'历史状态 · ':'')+(({manual:'手动',auto:'自主巡逻',idle:'待命',fault:'故障',estop:'急停'})[p?.[3]]||'等待定位')
  $('info').textContent=source+' · 足迹半径 '+g.radius+' m · '+(frame.warning||'滚轮缩放，拖动平移')
 }
 function seek(n){
@@ -68,10 +76,17 @@ if(data){
  function step(){if(running){if(idx<bar.max)seek(idx+1);else toggle(false)}setTimeout(step,500/+$('speed').value)}step()
 }else{
  $('controls').style.display='none';$('note').textContent='等待地图和定位'
- async function poll(){try{let d=await(await fetch('/snapshot',{cache:'no-store'})).json()
- if(d){let first=!g;g=d.grid;source=d.kind;frame=d.frame;points=frame.path;cells=frame.cells
- $('note').textContent=d.note+' · '+new Date().toLocaleTimeString();if(first)fit();else draw()}}
- catch{$('note').textContent='连接中断 · 保留最后画面'}setTimeout(poll,1000)}poll()
+ if(!browsing){
+ const waitingSince=Date.now()
+ async function poll(){try{let response=await fetch('/snapshot',{cache:'no-store'})
+ if(!response.ok)throw Error('map offline')
+ let d=await response.json()
+ recent=d;if(browsing)return
+ if(!d)$('note').textContent=Date.now()-waitingSince>15000?'尚未收到地图 · 请检查雷达、TF 和启动窗口日志':'等待地图和定位'
+ if(d){present(d)
+ $('note').textContent=d.kind+' · '+d.note+' · 刷新 '+new Date((d.wall_time||Date.now()/1000)*1000).toLocaleTimeString()+'（1秒自动刷新）'}}
+ catch{if(!browsing)$('note').textContent='连接中断 · 保留最后画面'}finally{setTimeout(poll,1000)}}poll()
+ }
 }
 $('fit').onclick=()=>g&&fit();$('follow').onclick=()=>{follow=!follow;scale=Math.max(scale,6);draw()}
 $('trail').onclick=()=>{track=!track;draw()}
@@ -82,4 +97,6 @@ c.onlostpointercapture=()=>drag=null;window.onresize=draw
 function save(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click()}
 $('png').onclick=()=>save(c.toDataURL(),'map.png')
 $('json').onclick=()=>{if(frame){let {green,path,cells,diff,...stats}=frame;save('data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({source,grid:g,...stats})),'metrics.json')}}
-</script></html>
+</script>
+<!--ARCHIVES-->
+</html>
