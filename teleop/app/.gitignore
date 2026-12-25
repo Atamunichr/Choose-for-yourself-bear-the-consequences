@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+
+/.checks/
+*.posegraph
+*.data
+*.db3
+*.mcap

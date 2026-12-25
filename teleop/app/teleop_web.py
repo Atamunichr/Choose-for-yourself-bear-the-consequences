@@ -1,40 +1,13 @@
 #!/usr/bin/env python3
 """MentorPi 麦轮小车的网页手动遥控。
 
-用法（在树莓派上的 ROS 2 容器里，先 source ~/init_env.sh）::
-
-    python3 teleop_web.py
-
-浏览器打开 http://<树莓派地址>:8000/ 即可看到左右两个虚拟摇杆。
-
-后端做两件事：
-  1. 标准库 HTTP 服务器提供页面；页面每 50ms POST 一组 -1~1 的归一化指令。
-  2. rclpy 节点以 20Hz 向 /controller/cmd_vel 发 geometry_msgs/Twist。
-
-指令约定（页面已经做好方向/混合，服务端只做归一化和限幅）：
-  vx: +1 前进，-1 后退        -> linear.x = vx * max_linear（m/s）
-  vy: +1 向左，-1 向右        -> linear.y = vy * max_linear（m/s）
-  wz: +1 左转，-1 右转        -> angular.z = wz * max_angular（rad/s）
-  线速度向量 (vx, vy) 的模长若大于 1，会被缩放到 1，因此总平移速度 <= max_linear。
-
-页面可以调：
-  * 左摇杆混合强度（0=只取主方向，1=全程平滑过渡）
-  * 右摇杆 8 方向平移（前后左右 + 4 斜向）
-  * 同时推两个摇杆是否叠加
-  * 最大线速度 max_linear（滑块上限 0.50 m/s，默认 0.10；任务书正式运行 ≤0.2 m/s）
-  * 最大角速度 max_angular（滑块 0.05~2.00 rad/s，默认 0.50）
-
-安全设计：
-  * 线速度/角速度上限都可调；线速度滑块最高 0.50 m/s（注意：任务书要求正式运行 <= 0.2 m/s）。
-  * 超过 COMMAND_TIMEOUT 秒没有新指令，自动发全 0。
-  * 页面松手、失焦、关闭时会发 stop；服务端看门狗兜底。
-  * 退出时再补发一次全 0（Ctrl+C 退出）。
-
-注意：这是手动遥控小工具，不接雷达避障。任何一次实车测试前，
-先把车轮架空；车旁要有人，准备按急停。
+实车只在本机监听，使用 SSH 端口转发。默认只读，点击接管才发布。
+实车平移上限 0.20 m/s，转向上限 0.50 rad/s。超时释放，重新接管才能恢复。
+本工具不含自动避障。首次调试请架空车轮。
 """
 from __future__ import annotations
 
+from drive_gate import DriveGate
 import argparse
 import json
 import math
@@ -55,6 +28,7 @@ try:  # 允许在没装 ROS 的 Windows 电脑上做不依赖 ROS 的测试（--
     import rclpy
     from geometry_msgs.msg import Twist
     from rclpy.node import Node
+    from std_msgs.msg import UInt16
 except ImportError:  # pragma: no cover - 取决于运行环境
     rclpy = None
     Twist = None
@@ -157,6 +131,7 @@ class TeleopHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     state = None
     html_path = None
+    gate = None
 
     def log_message(self, fmt, *args):  # 20Hz 的 POST 不刷屏
         return
@@ -183,6 +158,9 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "error": "teleop.html 不存在"})
                 return
             self._send(200, body, "text/html; charset=utf-8")
+        elif path in ("/motion.js", "/control.js", "/panel.css", "/atlas.js"):
+            mime = "text/css" if path.endswith(".css") else "text/javascript"
+            self._send(200, self.html_path.with_name(path[1:]).read_bytes(), mime+"; charset=utf-8")
         elif path == "/api/status":
             vx, vy, wz, max_linear, max_angular = self.state.snapshot()
             self._json(200, {
@@ -191,10 +169,15 @@ class TeleopHandler(BaseHTTPRequestHandler):
                 "vy": round(vy, 4),
                 "wz": round(wz, 4),
                 "max_linear": round(max_linear, 4),
-                "max_linear_limit": MAX_LINEAR_LIMIT,
+                "max_linear_limit": .2 if self.gate else MAX_LINEAR_LIMIT,
                 "max_angular": round(max_angular, 4),
-                "max_angular_limit": MAX_ANGULAR_LIMIT,
+                "max_angular_limit": .5 if self.gate else MAX_ANGULAR_LIMIT,
                 "topic": CMD_TOPIC,
+                "live": self.gate is not None,
+                "sonar_raw": self.gate.echo[1] if self.gate and time.monotonic()-self.gate.echo[0]<1 else None,
+                "armed": self.gate.check() if self.gate else False,
+                "problem": self.gate.problem if self.gate else "",
+                "battery": self.gate.battery if self.gate else None,
             })
         elif path == "/favicon.ico":
             self._send(204, b"")
@@ -227,6 +210,27 @@ class TeleopHandler(BaseHTTPRequestHandler):
             self._json(400, {"ok": False, "error": str(exc)})
             return
 
+        if not isinstance(data, dict):
+            self._json(400, {"error": "需要 JSON 对象"})
+            return
+        if self.gate and path in ("/api/arm", "/api/stop", "/api/cmd"):
+            host = self.headers.get("Host", "")
+            if (host.split(":")[0] not in ("127.0.0.1", "localhost")
+                    or self.headers.get("Origin") != "http://" + host):
+                self._json(403, {"error": "仅允许本机页面"})
+                return
+            try:
+                if path == "/api/arm":
+                    self._json(200, {"ok": True, "owner": self.gate.arm()})
+                    return
+                if path == "/api/stop":
+                    self.gate.stop()
+                else:
+                    self.gate.command(data)
+                self._json(200, {"ok": True})
+            except ValueError as exc:
+                self._json(409, {"error": str(exc)})
+            return
         if path == "/api/cmd":
             vx = data.get("vx", 0.0)
             vy = data.get("vy", 0.0)
@@ -246,9 +250,9 @@ class TeleopHandler(BaseHTTPRequestHandler):
             self._json(404, {"ok": False, "error": "not found"})
 
 
-def make_http_server(state, html_path, bind="0.0.0.0", port=8000):
+def make_http_server(state, html_path, bind="127.0.0.1", port=8000, gate=None):
     handler = type("BoundTeleopHandler", (TeleopHandler,), {
-        "state": state,
+        "state": state, "gate": gate,
         "html_path": Path(html_path),
     })
     server = ThreadingHTTPServer((bind, int(port)), handler)
@@ -259,16 +263,60 @@ def make_http_server(state, html_path, bind="0.0.0.0", port=8000):
 class TeleopNode(Node):
     """把 TeleopState 以 20Hz 发布到 /controller/cmd_vel。"""
 
-    def __init__(self, state):
+    def __init__(self, gate):
         super().__init__("mentorpi_teleop_web")
-        self.state = state
-        self.publisher = self.create_publisher(Twist, CMD_TOPIC, 10)
+        self.gate = gate
+        self.publisher = None
+        self.gate.echo = (0, None)
+        self.create_subscription(UInt16, "/ros_robot_controller/ultrasonic/get_distance", self.echo, 1)
+        self.last_power = 0
+        self.last_check = 0
+        self.zeros = 0
+        self.create_subscription(UInt16, "/ros_robot_controller/battery", self.power, 1)
         self.timer = self.create_timer(1.0 / LOOP_HZ, self._on_timer)
-        self.get_logger().info("teleop 发布话题: %s" % CMD_TOPIC)
+
+    def echo(self, msg):
+        self.gate.echo = (time.monotonic(), msg.data)
+
+    def power(self, msg):
+        if msg.data > 0:
+            self.last_power = time.monotonic()
+            self.gate.battery = msg.data
+
+    def inspect(self):
+        if time.monotonic()-self.last_power > 3:
+            self.gate.battery = None
+            return "等待底盘电池数据"
+        targets = self.get_subscriptions_info_by_topic(CMD_TOPIC)
+        if len(targets) != 1 or targets[0].node_name != "odom_publisher":
+            return "底盘订阅异常"
+        if self.count_publishers("/app/cmd_vel") or self.count_publishers("/cmd_vel") or self.count_publishers(CMD_TOPIC) > int(self.publisher is not None):
+            return "有其他速度发布者"
+        motors = self.get_publishers_info_by_topic("/ros_robot_controller/set_motor")
+        if len(motors) != 1 or motors[0].node_name != "odom_publisher":
+            return "电机控制源异常"
+        return ""
 
     def _on_timer(self):
-        vx, vy, wz, max_linear, max_angular = self.state.snapshot()
-        lx, ly, az = twist_for(vx, vy, wz, max_linear, max_angular)
+        with self.gate.lock:
+            now = time.monotonic()
+            if now-self.last_check >= .2:
+                self.gate.problem = self.inspect()
+                self.last_check = now
+            if not self.gate.check():
+                if self.publisher is not None:
+                    self.publish_zero()
+                    self.zeros += 1
+                    if self.zeros >= 4:
+                        self.destroy_publisher(self.publisher)
+                        self.publisher = None
+                return
+            self.zeros = 0
+            if self.publisher is None:
+                self.publisher = self.create_publisher(Twist, CMD_TOPIC, 1)
+            self.send(*twist_for(*self.gate.state.snapshot()))
+
+    def send(self, lx, ly, az):
         msg = Twist()
         msg.linear.x = float(lx)
         msg.linear.y = float(ly)
@@ -284,7 +332,7 @@ class TeleopNode(Node):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="MentorPi 麦轮网页手动遥控")
-    parser.add_argument("--bind", default="0.0.0.0", help="HTTP 监听地址（默认 0.0.0.0）")
+    parser.add_argument("--bind", default="127.0.0.1", help="HTTP 监听地址")
     parser.add_argument("--port", type=int, default=8000, help="HTTP 端口（默认 8000）")
     parser.add_argument("--dry-run", action="store_true",
                         help="不连接 ROS，只起 HTTP 页面，用于在电脑上测试")
@@ -300,11 +348,13 @@ def main(argv=None):
         )
 
     state = TeleopState()
-    server = make_http_server(state, html_path, args.bind, args.port)
+    gate = None if args.dry_run else DriveGate(state)
+    if gate and args.bind != "127.0.0.1":
+        raise SystemExit("实车仅允许回环地址，请用 SSH 端口转发")
+    server = make_http_server(state, html_path, args.bind, args.port, gate)
     thread = threading.Thread(target=server.serve_forever, name="teleop-http", daemon=True)
     thread.start()
-    print("[teleop] 页面: http://<树莓派地址>:%d/  （例如 http://192.168.149.1:%d/）"
-          % (args.port, args.port), flush=True)
+    print(f"[teleop] http://{args.bind}:{args.port}/", flush=True)
 
     if args.dry_run:
         print("[teleop] dry-run：未连接 ROS，只在终端打印收到的指令。", flush=True)
@@ -326,13 +376,14 @@ def main(argv=None):
     rclpy.init(args=None)
     node = None
     try:
-        node = TeleopNode(state)
+        node = TeleopNode(gate)
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
         if node is not None:
-            node.publish_zero()
+            if node.publisher is not None:
+                node.publish_zero()
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

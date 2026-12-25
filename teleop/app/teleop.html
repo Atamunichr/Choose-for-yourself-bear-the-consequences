@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MentorPi · 雷达驾驶台</title><link rel="stylesheet" href="/panel.css"></head>
+<body>
+<header><div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.6">
+<circle cx="18" cy="18" r="15"/><circle cx="18" cy="18" r="9"/><path d="M18 18 31 5M18 1v5M1 18h5M18 30v5M30 18h5"/><circle cx="18" cy="18" r="3" fill="currentColor"/></svg>
+<strong>MentorPi</strong><span>M1</span></div><div id="conn">等待状态</div>
+<div class="health"><span id="battery">电池 —</span><span id="hz">雷达 —</span><span id="latency">延迟 —</span></div>
+<button id="home" hidden>返回驾驶台</button><button id="practice" hidden>驾驶仿真</button>
+<button id="archives" hidden>实车存档</button><button id="link" class="primary" hidden>连接小车</button>
+<button id="library">地图库</button><button class="danger" id="estop">■　急停 STOP</button></header>
+<main><section id="mapbox">
+<canvas id="map" aria-label="实时雷达地图"></canvas>
+<div id="simulator" hidden><canvas id="simcanvas" width="900" height="900"></canvas><div id="simstats"></div><button id="reset">复位</button></div>
+<div class="topmap maps"><div class="switch" id="views"><button data-v="global">全局</button><button data-v="follow" class="active">跟随车辆</button><button data-v="heading">车头朝上</button></div>
+<button id="toggleLayers">图层 ▾</button><button id="full">⛶ 全屏</button></div>
+<div id="layers" hidden></div><div class="zoom maps"><button id="plus">＋</button><button id="minus">−</button><button id="center" title="回到全图">◎</button></div>
+<div id="notice" class="maps"></div><div id="recover" hidden><button id="relocate">从存档重定位</button><button id="startNew">新建地图</button><button id="endMap">结束建图</button></div><div id="warning" hidden></div>
+<div class="legend maps"><span>墙体</span><span>空闲</span><span>已行驶</span><span>雷达</span><span>车辆</span></div>
+<div id="actions" class="maps"><button id="save">＋ 保存地图</button><button id="history">时间轴</button><button id="export">导出 PNG</button><button id="newmap">新地图</button></div>
+<div id="timeline" hidden><span id="when"></span><input aria-label="时间轴" id="scrub" type="range" min="0"><button id="back">退出预览</button></div>
+</section>
+<aside>
+<div class="switch" id="modes"><button class="active" data-mode="mix">混合</button><button data-mode="keys">键盘</button><button data-mode="pad">手柄</button></div>
+<div class="row"><b id="source">等待输入</b><span id="padinfo">未检测到手柄</span></div>
+<div id="keys"><div class="pair"><div><kbd data-key="KeyW">W</kbd><br><kbd data-key="KeyA">A</kbd><kbd data-key="KeyS">S</kbd><kbd data-key="KeyD">D</kbd></div>
+<div><kbd data-key="ArrowUp">↑</kbd><br><kbd data-key="ArrowLeft">←</kbd><kbd data-key="ArrowDown">↓</kbd><kbd data-key="ArrowRight">→</kbd></div></div>
+<kbd id="space" data-key="Space">SPACE　急停</kbd></div>
+<div class="pair" id="sticks"><div><div id="pad-left" class="stick"><i></i></div>前进 / 转向</div><div><div id="pad-right" class="stick"><i></i></div>全向平移</div></div>
+<div id="intent">指令　0.00 m/s　0.00 rad/s</div>
+<section id="settings">
+<label>线速度上限<output id="linear-val"></output></label><input type="range" id="max-linear" min="0.01" max="0.20" step="0.01" value="0.10">
+<label>角速度上限<output id="angular-val"></output></label><input type="range" id="max-angular" min="0.05" max="0.50" step="0.05" value="0.50">
+<div id="mixsetting"><label>左摇杆混合<output id="mix-val"></output></label><input id="left-mix" type="range" min="0" max="100" value="100"></div>
+</section>
+<div class="row maps"><label><input type="checkbox" checked id="alert"> 障碍提示</label><label><input type="checkbox" id="sound"> 提示音</label></div>
+<div id="ranges" class="maps">等待雷达扫描</div>
+<div class="bottom"><div id="hint">自由驾驶 · 无自动避障</div>
+<button class="primary" id="take" disabled>只读</button><button id="resume" hidden>解除急停</button></div>
+</aside></main>
+<footer><div>坐标 X / Y<b id="xy">—</b></div><div>朝向<b id="yaw">—</b></div><div>线速度<b id="speed">—</b></div><div>角速度<b id="turn">—</b></div><div>里程<b id="distance">—</b></div><div>已建图<b id="area">—</b></div><div>行驶覆盖<b id="covered">—</b></div></footer>
+<dialog id="lib"><div class="row"><h2>地图库</h2><span id="used"></span><button id="close">关闭</button></div>
+<div class="switch" id="tabs"><button class="active" data-tab="manual">★ 手动存档</button><button data-tab="automatic">自动存档</button><button data-tab="all">全部</button></div>
+<input id="search" type="search" placeholder="搜索名称、时间或备注"><div id="compareMsg"></div><div id="entries"></div></dialog>
+<dialog id="connectDialog" aria-labelledby="connectTitle">
+<div class="row"><h2 id="connectTitle">连接小车</h2><button id="cancelLink">取消</button></div>
+<p>仅在你独占小车、车轮架空且能现场断电时连接。队友用车时请保持离线。</p>
+<label><input type="radio" name="drivers" value="reuse" checked> 只复用现有驱动<small>未检测到底盘驱动时保持只读。</small></label>
+<label><input type="radio" name="drivers" value="drivers"> 自动补启驱动<small>按需启动底盘和雷达，可能占用串口。</small></label>
+<p>连接后会启动个人建图，行驶仍需手动接管。若需 SSH 密码，请在启动窗口输入。</p>
+<button class="primary" id="confirmLink">确认独占并连接</button></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="/motion.js"></script><script src="/control.js"></script><script src="/atlas.js"></script></body></html>
